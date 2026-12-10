@@ -1,0 +1,279 @@
+"""README screenshots of the watch app, retaken from scratch: `make screenshots`, or only some
+with `make screenshots SHOTS="watch-map watch-stats"` (the names in WATCH, without .png).
+
+Plays the phone's side of the AppMessage protocol to the emery emulator: runs around the Central Park
+Reservoir, a workout and a ski day. Map, elevation and tile downloads are cached in
+~/.cache/getafterit-screenshots. Runs under pebble-env, whose venv has libpebble2 and Pillow.
+"""
+import glob, io, json, math, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+
+from PIL import Image
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "docs", "screenshots")
+CACHE = os.path.expanduser("~/.cache/getafterit-screenshots")
+WATCH = ["watch-picker", "watch-map", "watch-stats", "watch-workout", "watch-ski"]
+CHOSEN = set(WATCH)  # main narrows it to the names asked for
+
+
+def wanted(*names):
+    return any(n.removesuffix(".png") in CHOSEN for n in names)
+USER_AGENT = "GetAfterIt/0.1 (Pebble watch activity tracker)"
+
+os.makedirs(CACHE, exist_ok=True)
+
+
+# ---- Data ----
+
+def dist(a, b):
+    return math.hypot((a[0] - b[0]) * 111195, (a[1] - b[1]) * 111195 * math.cos(math.radians(a[0])))
+
+
+def fetch(url, data=None):
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
+    while True:
+        try:
+            return urllib.request.urlopen(req).read()
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 502, 503, 504):
+                raise RuntimeError(f"{url}: {e}") from e
+            time.sleep(20)  # Open-Meteo's per-minute limit, Overpass under load
+
+
+def cached(name, get):
+    path = os.path.join(CACHE, name)
+    if not os.path.exists(path):
+        data = get()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(data)
+    return open(path, "rb").read()
+
+
+def overpass(name, query):
+    q = urllib.parse.urlencode({"data": "[out:json][timeout:60];" + query}).encode()
+    return json.loads(cached(name, lambda: fetch("https://overpass-api.de/api/interpreter", q)))["elements"]
+
+
+ELE_FILE = os.path.join(CACHE, "ele.json")
+ele = {tuple(map(float, k.split(","))): v for k, v in json.load(open(ELE_FILE)).items()} if os.path.exists(ELE_FILE) else {}
+
+
+def elevations(points):
+    todo = [p for p in points if p not in ele]
+    for i in range(0, len(todo), 100):
+        chunk = todo[i:i + 100]
+        q = urllib.parse.urlencode({"latitude": ",".join(f"{p[0]:.6f}" for p in chunk),
+                                    "longitude": ",".join(f"{p[1]:.6f}" for p in chunk)})
+        ele.update(zip(chunk, json.loads(fetch("https://api.open-meteo.com/v1/elevation?" + q))["elevation"]))
+        json.dump({f"{p[0]},{p[1]}": v for p, v in ele.items()}, open(ELE_FILE, "w"))
+        time.sleep(2)
+
+
+
+
+class Reservoir:
+    """The reservoir running track, counterclockwise from its south end."""
+
+    def __init__(self):
+        way = next(w for w in overpass("reservoir.json", 'way["name"~"Reservoir Running Track"](40.778,-73.968,40.792,-73.954);out geom;'))
+        loop = [(g["lat"], g["lon"]) for g in way["geometry"]][:-1]
+        south = min(range(len(loop)), key=lambda i: loop[i][0])
+        loop = loop[south:] + loop[:south]
+        if sum((b[1] - a[1]) * (b[0] + a[0]) for a, b in zip(loop, loop[1:] + loop[:1])) > 0:
+            loop = [loop[0]] + loop[:0:-1]  # shoelace sum > 0: clockwise
+        elevations(loop)
+        self.route = loop + [loop[0]]
+        self.legs = [dist(a, b) for a, b in zip(self.route, self.route[1:])]
+        self.length = sum(self.legs)
+
+    def where(self, s):
+        s %= self.length
+        for (a, b), leg in zip(zip(self.route, self.route[1:]), self.legs):
+            if s <= leg:
+                f = s / leg
+                return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, ele[a] + (ele[b] - ele[a]) * f
+            s -= leg
+
+
+# ---- Watch ----
+
+APP = uuid.UUID("622e9f96-77f2-4786-aa7d-389cf4852561")
+W, H = 200, 228
+BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+
+def world(lat, lon, z):
+    size = 256 * 2 ** z
+    s = math.sin(math.radians(lat))
+    return (lon + 180) / 360 * size, (0.5 - math.log((1 + s) / (1 - s)) / (4 * math.pi)) * size
+
+
+def watch_map(center, lines, z=16):
+    """The north-up GColor8 image MapSession sends: composeView and toGColor8 in map/MapMath.kt."""
+    cx, cy = world(*center, z)
+    x0, y0 = int(cx - W / 2), int(cy - H / 2)
+    img = Image.new("RGB", (W, H))
+    for tx in range(x0 // 256, (x0 + W) // 256 + 1):
+        for ty in range(y0 // 256, (y0 + H) // 256 + 1):
+            png = cached(f"tiles/{z}/{tx}/{ty}.png", lambda: fetch(f"https://tile.openstreetmap.org/{z}/{tx}/{ty}.png"))
+            img.paste(Image.open(io.BytesIO(png)).convert("RGB"), (tx * 256 - x0, ty * 256 - y0))
+    px = img.load()
+    for points, rgb in lines:
+        screen = [(wx - x0, wy - y0) for wx, wy in (world(lat, lon, z) for lat, lon in points)]
+        for (au, av), (bu, bv) in zip(screen, screen[1:]):
+            steps = max(1, math.ceil(max(abs(bu - au), abs(bv - av)) * 2))
+            for s in range(steps + 1):
+                cu, cv = round(au + (bu - au) * s / steps), round(av + (bv - av) * s / steps)
+                for y in range(cv - 1, cv + 2):
+                    for x in range(cu - 1, cu + 2):
+                        if 0 <= x < W and 0 <= y < H:
+                            px[x, y] = rgb
+    out = bytearray(W * H)
+    for y in range(H):
+        for x in range(W):
+            offset = (BAYER[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 85
+            c = 0xC0
+            for ch, value in enumerate(px[x, y]):
+                c |= min(3, max(0, round((value + offset) / 85))) << (4 - ch * 2)
+            out[y * W + x] = c
+    marker = world(*lines[-1][0][-1], z)
+    return bytes(out), (round(marker[0] - x0), round(marker[1] - y0))
+
+
+# The phone app's starter activities, as Settings.toWatch sends them: name, kind (0 GPS, 1 workout,
+# 2 ski) and each screen as a map byte then six stat slots.
+ACTIVITIES = {
+    "Run": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
+    "Hike": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
+    "Bike": (0, [(1, 1, 2, 28, 6, 18, 0), (1, 10, 11, 3, 29, 18, 0), (0, 1, 2, 28, 29, 6, 7)]),
+    "Walk": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
+    "Workout": (1, []),
+    "Ski": (2, [(1, 28, 20, 21, 22, 18, 0), (1, 10, 23, 2, 24, 18, 0), (0, 28, 22, 20, 21, 23, 6)]),
+}
+
+
+def watch_activities(names):
+    """SET_ACTIVITIES records for [names] and each one's SET_SCREENS bytes."""
+    records = b"".join(n.upper().encode() + b"\0" + bytes([ACTIVITIES[n][0]]) for n in names)
+    return records, {n: b"".join(bytes(sc) for sc in ACTIVITIES[n][1]) for n in names}
+
+def pebble(*args):
+    subprocess.run(["pebble", *args, "--emulator", "emery"], check=True, capture_output=True)
+
+
+def watch_shot(name):
+    if not wanted(name):
+        return
+    path = os.path.join(CACHE, "watch.png")
+    pebble("screenshot", "--no-open", path)
+    img = Image.open(path)
+    img.resize((img.width * 2, img.height * 2), Image.NEAREST).save(os.path.join(OUT, name))
+    print("wrote", name, flush=True)
+
+
+def watch(res):
+    from libpebble2.communication import PebbleConnection
+    from libpebble2.protocol.apps import AppRunState, AppRunStateStart, AppRunStateStop
+    from libpebble2.services.appmessage import AppMessageService, ByteArray, Int32, Uint8, Uint16, Uint32
+    from pebble_tool.sdk.emulator import ManagedEmulatorTransport
+
+    conn = PebbleConnection(ManagedEmulatorTransport("emery"))
+    conn.connect()
+    conn.run_async()
+    msgs = AppMessageService(conn)
+
+    def send(d, wait=1.0):
+        msgs.send_message(APP, d)
+        time.sleep(wait)
+
+    def settings(extra=(), mode="Run"):
+        names = ["Run", "Hike", "Bike", "Walk", "Workout", *extra]
+        records, screens = watch_activities(names)
+        msg = {140: Int32(1), 141: Int32(0), 142: Int32(190), 143: Int32(2), 148: ByteArray(bytes([95, 114, 133, 152, 171])),
+               145: ByteArray(records), 146: Int32(names.index(mode)), 151: Int32(0),
+               153: Uint16(1 << 8)}  # protocol 1.0
+        if screens[mode]:
+            msg[152] = ByteArray(screens[mode])  # none for a workout
+        send(msg)
+
+    def metrics(dist_m, moving_s, pace_s_km, gain, loss, hr, ski=(0, 0, 0, 0, 0)):
+        runs, down, vert, top_cms, state = ski
+        send({123: Uint32(dist_m), 120: Uint16(pace_s_km), 122: Uint32(moving_s), 124: Uint32(gain), 125: Uint32(loss),
+              136: Uint16(hr), 137: Uint32(runs), 112: Uint32(down), 138: Uint32(vert), 139: Uint16(top_cms), 113: Uint8(state),
+              126: Uint8(1), 127: Int32(30)})
+
+    ahead = 0  # how far the watch's clock is ahead of this computer's
+
+    def restart(by=0):
+        """Quits and reopens the app, moving the watch's clock [by] seconds on in between.
+        The watch counts elapsed time itself; a run it saved on quitting resumes with the time since added.
+        The clock only ever moves forward: moved back, the watch's second ticks stop until it catches up."""
+        nonlocal ahead
+        conn.send_packet(AppRunState(data=AppRunStateStop(uuid=APP)))
+        time.sleep(2)
+        if by:
+            ahead += by
+            pebble("emu-set-time", str(int(time.time()) + ahead))
+        conn.send_packet(AppRunState(data=AppRunStateStart(uuid=APP)))
+        time.sleep(3)
+
+    def relaunch():
+        send({111: Uint8(1)})  # stopped, so the run isn't saved for the next one
+        restart()
+
+    relaunch()  # the emulator keeps the app's storage, so a run it saved before could still be going
+    settings()
+    watch_shot("watch-picker.png")
+
+    # Following the reservoir route a quarter of the way round, 7:43 in.
+    send({110: Uint8(1)})
+    restart(by=463)
+    settings()  # as the phone does when the app opens: the watch keeps no screens of its own
+    trail = [res.where(s)[:2] for s in range(0, int(res.length * 0.24), 10)]
+    img, (mx, my) = watch_map(trail[-1], [(res.route, (255, 0, 255)), (trail, (0, 0, 255))])
+    for off in range(0, len(img), 4000):
+        send({130: Int32(off), 131: ByteArray(img[off:off + 4000])}, wait=0.3)
+    send({132: Int32(mx), 133: Int32(my), 134: Int32(-1), 128: Int32(int(res.length * 0.76)), 129: Uint8(0)})
+    for k in range(5):
+        metrics(1530 + k * 3, 463 + k, 298, 9, 7, 152 + k % 2)
+    watch_shot("watch-map.png")
+    pebble("emu-button", "click", "up")  # back round to the last screen, the stats page
+    time.sleep(1)
+    watch_shot("watch-stats.png")
+
+    relaunch()
+    settings(mode="Workout")
+    send({110: Uint8(1)})
+    restart(by=200)
+    for k, hr in enumerate([148, 152, 155, 158, 161, 161]):
+        metrics(0, 185 + k * 5, 0, 0, 0, hr)
+    watch_shot("watch-workout.png")
+
+    relaunch()
+    settings(extra=("Ski",), mode="Ski")
+    send({110: Uint8(1)})
+    for k in range(3):  # mid-afternoon on a run: metres, seconds, cm/s
+        metrics(30200, 9100 + k, 80, 4700, 4604, 138, ski=(11, 14900, 3520, 1283, 1))
+    pebble("emu-button", "click", "up")
+    time.sleep(1)
+    watch_shot("watch-ski.png")
+    send({111: Uint8(1)})  # make screenshots closes the emulator once this exits: libpebble2's reader thread can't be stopped and dies loudly with it
+
+
+def main():
+    global CHOSEN
+    asked = {a.removesuffix(".png") for a in sys.argv[1:]}
+    if asked - CHOSEN:
+        sys.exit(f"no such screenshot: {' '.join(sorted(asked - CHOSEN))}; they are {' '.join(WATCH)}")
+    CHOSEN = asked or CHOSEN
+    pbw = glob.glob(os.path.join(ROOT, "build", "*.pbw"))
+    if not pbw:
+        sys.exit("build/*.pbw is missing; make build")
+    # A fresh watch emulator, whose clock is this computer's; [watch] only moves it forward.
+    subprocess.run(["pebble", "kill"], capture_output=True)
+    pebble("install", pbw[0])
+    watch(Reservoir())
+
+
+if __name__ == "__main__":
+    main()

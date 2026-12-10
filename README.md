@@ -1,0 +1,88 @@
+<p align="center"><img src="resources/images/menu_icon.svg" width="120" alt="Get After It logo: a goat"></p>
+
+<h1 align="center">Get After It for Pebble</h1>
+
+> [!WARNING]
+> Get After It is in alpha. Expect bugs and changes from one release to the next.
+
+The Pebble Time 2 watch app for [Get After It](https://github.com/seandheath/getafterit), an open
+source run, hike, ski and workout tracker for Android. The phone records the activity; the watch
+starts, pauses and stops it, shows its stats and draws a live map that the phone renders.
+
+<p align="center">
+  <img src="docs/screenshots/watch-map.png" width="240" alt="The watch following a route around the Central Park Reservoir">
+</p>
+
+## Requirements
+
+- Pebble Time 2.
+- An Android phone with the Core Devices Pebble app, paired with the watch, and
+  [Get After It](https://github.com/seandheath/getafterit) installed, with **Settings → Pebble** turned on.
+
+The watch app needs the phone app: without it the watch shows "Phone app needed". When one of the two
+is too old for the other, the watch says which to update.
+
+## Installing
+
+1. From the [latest release](../../releases/latest), download the `.pbw` on your phone.
+2. Open it and choose the Pebble app. The Pebble app installs it on the watch, where it appears in
+   the app list as **Get After It**.
+
+Activities, their watch screens and the watch's other settings are set in the phone app.
+
+## Using it
+
+- The app opens on the list of activities. **Up / Down** choose, **Select** picks.
+- **Hold Select** to start. Before starting, **Back** returns to the list. You can also start from
+  the phone.
+
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/watch-picker.png" width="200" alt="The watch's activity list"><br><sub>The watch's activity list</sub></td></tr></table>
+
+During an activity:
+
+- **Up / Down** switch screens.
+- **Select** bookmarks the moment.
+- **Hold Up / Down** zooms the map; **drag** the map to look around and **Back** returns to your position.
+  The map starts locked against touch; **double press Back** to unlock it, and again to relock.
+- **Hold Select** pauses. While paused, **hold Up for 2 seconds** to stop and save, or press **Down** to resume.
+  On activities with a map screen, **Select** while paused switches the map between north up and forwards up.
+
+<table><tr><td align="center" valign="top"><img src="docs/screenshots/watch-map.png" width="200" alt="Map screen: the route in magenta, your trail in blue"><br><sub>Map screen: the route in magenta, your trail in blue</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-stats.png" width="200" alt="Stats screen of a map activity"><br><sub>Stats screen of a map activity</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-workout.png" width="200" alt="Workout: heart rate on its zone arc"><br><sub>Workout: heart rate on its zone arc</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-ski.png" width="200" alt="The watch on a ski day: speed, top speed, runs, vertical and downhill distance"><br><sub>The watch on the slopes</sub></td></tr></table>
+
+The phone holds the recording. Starting, pausing, resuming and bookmarking need it: while the watch
+can't reach it they show "Watch disconnected" and change nothing. Stopping asks first; confirmed, the
+watch stops, and the phone, which records on meanwhile, stops at that moment once they reconnect.
+While apart, or with the watch app closed (a background worker takes over), the watch keeps heart
+rate and fills the phone's gaps with it when they reconnect.
+
+## Development
+
+Everything builds inside a Nix dev shell (`flake.nix`) that provides the Pebble tool. You need:
+
+- x86_64 Linux with [Nix](https://nixos.org/download/) and flakes enabled
+  (`experimental-features = nix-command flakes` in `~/.config/nix/nix.conf`).
+- On Ubuntu 23.10 or later, unprivileged user namespaces allowed, which the Pebble tool's sandbox
+  needs: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+
+```sh
+make build       # build/*.pbw; the first build installs the pinned Pebble SDK and the Pebble tool
+make emu         # run it in the Pebble emulator (emery)
+make install     # install on the watch through the Pebble app's developer connection (adb)
+```
+
+Entering the dev shell turns on `.githooks/pre-commit`, which runs Betterleaks on staged changes and
+blocks a commit that contains a secret.
+
+The phone and watch talk over AppMessage with numeric keys defined in `src/c/main.c` and the phone
+app's `Keys.kt`. Both send their protocol version, `major.minor`: the apps work together when the
+majors match, and a minor version only adds keys, which the other side ignores.
+
+Pushing a tag to GitHub runs `.github/workflows/release.yml`, which builds the watch app and attaches
+it to a release. `make publish` uploads it to the Pebble appstore, after a one-time
+`nix develop --command pebble-env pebble login`; add release notes with `NOTES="..."`. The listing's
+description, icons and screenshots come from `store/` and apply only when the listing is first
+created.
+
+## License
+
+[GPL-3.0](LICENSE).

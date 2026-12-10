@@ -1,0 +1,15 @@
+# Changelog
+
+## release-0.4.0 (2026-12-10)
+
+- Released version 0.4.0 of the watch app.
+- Updated the phone/watch message protocol to 1.0, so each message includes a version, mismatched versions clearly say which app needs updating, and unsupported keys are ignored.
+- Made the phone authoritative for pause behavior: pause state is controlled by the phone, and the watch only sends pause when the user toggles it on the watch.
+- Added backup and restore from a user-selected folder for activities, routes, settings, and optionally maps; protected mode archives files that would be replaced and compares content before replacement.
+- Added ski trail map support, allowing any number of maps of any size to be imported, streamed, and managed like routes.
+- Improved settings clarity with one-line descriptions, consistent status colours, and clearer separation between actionable rows and text-only rows.
+- Reduced watch storage usage by storing only activity names and types on the watch; activity screens are loaded from the phone, so there is no longer a fixed watch-side screen cap.
+- Added phone-authoritative recording control: start, pause, resume and bookmark are refused while the phone is unreachable, and stop is confirmed by the phone after it reconnects.
+- Added background heart-rate sampling every 5 seconds on the watch, including while the app is closed, with missing samples synced to the phone after reconnection.
+- Allowed workout recordings to include points without positions, enabling workouts to be recorded without location data.
+- Updated documentation screenshots for the revised Start screen and the new phone-sourced watch activity screens.
