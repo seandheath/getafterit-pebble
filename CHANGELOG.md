@@ -1,5 +1,9 @@
 # Changelog
 
+## release-0.4.1 (2026-12-10)
+
+- Version 0.4.1
+
 ## release-0.4.0 (2026-12-10)
 
 - Released version 0.4.0 of the watch app.

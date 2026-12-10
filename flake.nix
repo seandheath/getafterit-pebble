@@ -64,7 +64,7 @@
           pkgs.librsvg  # rsvg-convert renders resources/images/*.svg to the PNGs the watchapp uses
         ];
         shellHook = ''
-          PS1="(nix:get-after-it-pebble) $PS1"
+          PS1="(nix:getafterit-pebble) $PS1"
           git config core.hooksPath .githooks
         '';
       };

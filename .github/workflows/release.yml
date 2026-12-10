@@ -23,5 +23,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp build/*.pbw "get-after-it-$GITHUB_REF_NAME.pbw"
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes "get-after-it-$GITHUB_REF_NAME.pbw"
+          cp build/*.pbw "getafterit-$GITHUB_REF_NAME.pbw"
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes "getafterit-$GITHUB_REF_NAME.pbw"

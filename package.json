@@ -1,7 +1,7 @@
 {
-  "name": "get-after-it",
+  "name": "getafterit",
   "author": "Sean Heath",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "keywords": ["pebble-app", "fitness", "running", "hiking", "cycling", "walking", "skiing", "snowboarding", "workout", "gps", "map", "route", "heart-rate", "android"],
   "private": true,
   "dependencies": {},
