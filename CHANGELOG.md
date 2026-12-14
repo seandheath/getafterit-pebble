@@ -1,5 +1,9 @@
 # Changelog
 
+## release-0.4.4 (2026-12-14)
+
+- Faster release builds: the Nix store, the Pebble SDK and the pebble-tool environment are cached between runs
+
 ## release-0.4.3 (2026-12-14)
 
 - Heart rate screen for any activity, with optional rows of stats above and below; workouts start with a heart rate screen and a stats screen
