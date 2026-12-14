@@ -29,7 +29,7 @@ function load(key, fallback) {
 
 function config() {
   return load('config', {
-    backlight: false, overlay: 2, forwardsUp: false, offRoute: false, doubleMs: 300, buttons: DEFAULT_BUTTONS,
+    backlight: false, overlay: 2, forwardsUp: false, offRoute: false, doubleMs: 300, stopHoldMs: 2000, buttons: DEFAULT_BUTTONS,
     updateCheck: true, activities: {}
   });
 }
@@ -59,7 +59,7 @@ function sendNext() {
 }
 
 function sendOptions(c) {
-  send({ 141: c.backlight ? 1 : 0, 143: c.overlay, 151: c.forwardsUp ? 1 : 0, 157: c.offRoute ? 1 : 0, 171: c.doubleMs });
+  send({ 141: c.backlight ? 1 : 0, 143: c.overlay, 151: c.forwardsUp ? 1 : 0, 157: c.offRoute ? 1 : 0, 171: c.doubleMs, 160: c.stopHoldMs });
 }
 
 function sendShown(c) {

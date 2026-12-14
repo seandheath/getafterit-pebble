@@ -126,13 +126,13 @@
 #define SET_ACTIVITIES_KEY 145  // the watch's activities, as Activity records one after another
 #define SET_MODE_KEY 146        // index of the picked activity
 #define SET_FORWARDS_UP_KEY 151
-// From the config page (src/pkjs), which keeps the watch's own settings: 141, 143, 151, 157 together.
+// From the config page (src/pkjs), which keeps the watch's own settings: 141, 143, 151, 157, 160, 171 together.
 #define SET_SCREENS_KEY 152  // the screens of the activity named in SET_SCREENS_FOR
 #define CFG_READY_KEY 156    // the config page's script started: it wants the activities and the one in hand
 #define SET_OFF_ROUTE_KEY 157
 #define SET_SCREENS_FOR_KEY 158
 #define SET_SHOWN_KEY 159    // a byte per activity of the last ACTIVITIES, 1 when the picker lists it
-#define SET_STOP_HOLD_KEY 160  // ms a held Stop takes
+#define SET_STOP_HOLD_KEY 160  // with the options: ms a held Stop takes
 #define SET_BUTTONS_KEY 170    // with SET_SCREENS_FOR: the activity's buttons, a BUTTON_SLOTS layout
 #define SET_DOUBLE_MS_KEY 171  // with the options: the most ms between the presses of a double press
 #define RUN_KEY 1
@@ -2495,12 +2495,10 @@ static void apply_settings(DictionaryIterator *iter) {
   int count = parse_activities(acts->value->data, acts->length, NULL);
   Settings next = s_settings;
   next.miles = dict_find(iter, SET_MILES_KEY)->value->int32;
-  int32_t stop_hold_ms = dict_find(iter, SET_STOP_HOLD_KEY)->value->int32;
   next.max_hr = max_hr;
-  next.stop_hold_ms = stop_hold_ms;
   next.mode = mode;
   next.act_count = count;
-  bool ok = count > 0 && mode >= 0 && mode < count && max_hr >= 100 && max_hr <= 250 && stop_hold_ms >= 100 && stop_hold_ms <= 10000 &&
+  bool ok = count > 0 && mode >= 0 && mode < count && max_hr >= 100 && max_hr <= 250 &&
             read_zones(iter, max_hr, next.zones);
   if (!ok) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "invalid settings message");
@@ -2548,12 +2546,14 @@ static bool apply_config(DictionaryIterator *iter) {
   }
   if ((t = dict_find(iter, SET_OVERLAY_KEY))) {
     int32_t overlay = t->value->int32;
-    if (overlay < 0 || overlay > OVERLAY_CORNERS) return true;
+    int32_t stop_hold_ms = dict_find(iter, SET_STOP_HOLD_KEY)->value->int32;
+    if (overlay < 0 || overlay > OVERLAY_CORNERS || stop_hold_ms < 100 || stop_hold_ms > 10000) return true;
     s_settings.overlay = overlay;
     s_settings.backlight = dict_find(iter, SET_BACKLIGHT_KEY)->value->int32;
     s_settings.forwards_up = dict_find(iter, SET_FORWARDS_UP_KEY)->value->int32;
     s_settings.off_route = dict_find(iter, SET_OFF_ROUTE_KEY)->value->int32;
     s_settings.double_ms = dict_find(iter, SET_DOUBLE_MS_KEY)->value->int32;
+    s_settings.stop_hold_ms = stop_hold_ms;
     persist_write_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
     s_light = s_settings.backlight;
     light_enable(s_light);

@@ -95,6 +95,8 @@ function script(data, stats, overlays, mapFields, actions) {
       '<label class="row"><span>Double press within</span>' +
       select(DOUBLE_MS.map(function (ms) { return ms + ' ms'; }), DOUBLE_MS.indexOf(c.doubleMs),
         'c.doubleMs=' + JSON.stringify(DOUBLE_MS) + '[this.value]') + '</label>' +
+      '<label class="row"><span>Hold to stop</span><span><input type="number" inputmode="numeric" min="100" max="10000" ' +
+        'style="width:6em" value="' + c.stopHoldMs + '" onchange="c.stopHoldMs=+this.value"> ms</span></label>' +
       check('Check GitHub for updates', c.updateCheck, 'c.updateCheck=this.checked') +
       '<h2>Buttons</h2><p>What each button does during an activity, for each kind of activity; an activity can have ' +
       'its own. The activity list and the summary keep theirs.</p>' +
@@ -152,6 +154,11 @@ function script(data, stats, overlays, mapFields, actions) {
     return null;
   }
   window.save = function () {
+    // The watch takes 100 to 10000 ms.
+    if (!(c.stopHoldMs % 1 === 0 && c.stopHoldMs >= 100 && c.stopHoldMs <= 10000)) {
+      alert('Hold to stop: a whole number of ms from 100 to 10000.');
+      return;
+    }
     for (var i = 0; i < acts.length; i++) {
       var why = stuck(acts[i]);
       if (why) {

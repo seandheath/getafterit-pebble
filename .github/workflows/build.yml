@@ -1,14 +1,11 @@
-# Builds the watchapp for each release tag and attaches it to a GitHub Release.
-# Only runs on GitHub; the Gitea development repo skips it.
-name: Release
+# Builds the watchapp on each push to main. Only runs on GitHub; the Gitea development repo skips it.
+# Releases are built and attached locally by make release.
+name: Build
 on:
   push:
     branches: [main]
-    tags: ["*"]
-permissions:
-  contents: write
 jobs:
-  release:
+  build:
     if: github.server_url == 'https://github.com'
     runs-on: ubuntu-latest
     steps:
@@ -32,10 +29,3 @@ jobs:
           path: .venv
           key: venv-${{ hashFiles('flake.nix', 'flake.lock') }}
       - run: make build
-      - name: Publish
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp build/*.pbw "getafterit-$GITHUB_REF_NAME.pbw"
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes "getafterit-$GITHUB_REF_NAME.pbw"

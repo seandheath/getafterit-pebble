@@ -56,8 +56,8 @@ During an activity, until you change them (see below):
 On the settings page, **Buttons** sets what a press, hold or double press of each button does on the map
 screen, the stats and heart rate screens and while paused, for GPS activities, workouts and skiing; an activity can have
 its own. The paused screen shows what its buttons do. A layout needs a way to pause on each kind of
-screen the activity shows, and to resume and stop while paused. A held Stop takes the phone's Hold to
-stop time; a pressed one asks you to press the same button again. **Double press within** sets how
+screen the activity shows, and to resume and stop while paused. A held Stop takes the **Hold to stop**
+time; a pressed one asks you to press the same button again. **Double press within** sets how
 quickly the second press must follow. The activity list and the summary keep their buttons.
 
 Each activity's screens are map, stats or heart rate screens, added and ordered on the settings page;
@@ -99,8 +99,7 @@ The phone and watch talk over AppMessage with numeric keys defined in `src/c/mai
 app's `Keys.kt`. Both send their protocol version, `major.minor`: the apps work together when the
 majors match, and a minor version only adds keys, which the other side ignores.
 
-Pushing a tag to GitHub runs `.github/workflows/release.yml`, which builds the watch app and attaches
-it to a release. `make publish` uploads it to the Pebble appstore, after a one-time
+`make publish` uploads it to the Pebble appstore, after a one-time
 `nix develop --command pebble-env pebble login`; add release notes with `NOTES="..."`. The listing's
 description, icons and screenshots come from `store/` and apply only when the listing is first
 created.

@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.4.6 (2026-12-14)
+
+- Hold to stop is set on the watch's settings page, as a number of ms (needs phone app release-0.3.11)
+- Release builds are made locally
+
 ## release-0.4.5 (2026-12-14)
 
 - Settings page: shows the installed version and links a newer release's .pbw; Check GitHub for updates turns it off
