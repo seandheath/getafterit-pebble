@@ -3,10 +3,10 @@
 var page = require('./page');
 
 // Pre-alpha: a new build starts from the default settings, as old ones may not fit it.
-var BUILD = String(require('./build'));
-if (localStorage.getItem('build') !== BUILD) {
+var BUILD = require('./build');
+if (localStorage.getItem('build') !== String(BUILD.stamp)) {
   localStorage.clear();
-  localStorage.setItem('build', BUILD);
+  localStorage.setItem('build', String(BUILD.stamp));
 }
 
 var SKI = 2;
@@ -30,7 +30,7 @@ function load(key, fallback) {
 function config() {
   return load('config', {
     backlight: false, overlay: 2, forwardsUp: false, offRoute: false, doubleMs: 300, buttons: DEFAULT_BUTTONS,
-    activities: {}
+    updateCheck: true, activities: {}
   });
 }
 
@@ -102,13 +102,39 @@ Pebble.addEventListener('appmessage', function (e) {
   }
 });
 
+// Whether a release-x.y.z tag is newer than this build's version.
+function newer(tag, version) {
+  var a = tag.replace('release-', '').split('.').map(Number);
+  var b = version.split('.').map(Number);
+  for (var i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+// What the settings page says about updates, from GitHub's newest release: a link to its .pbw when it is newer.
+function checkUpdate(done) {
+  var req = new XMLHttpRequest();
+  req.onload = function () {
+    if (req.status !== 200) return done({ text: "Couldn't check for updates: GitHub answered " + req.status });
+    var tag = JSON.parse(req.responseText).tag_name;
+    if (!newer(tag, BUILD.version)) return done({ text: 'Version ' + BUILD.version + ', up to date' });
+    done({ text: 'Update available: ' + tag + ' (installed ' + BUILD.version + ')',
+      url: 'https://github.com/seandheath/getafterit-pebble/releases/download/' + tag + '/getafterit-' + tag + '.pbw' });
+  };
+  req.onerror = function () { done({ text: "Couldn't check for updates: no connection to GitHub" }); };
+  req.open('GET', 'https://api.github.com/repos/seandheath/getafterit-pebble/releases/latest');
+  req.send();
+}
+
 Pebble.addEventListener('showConfiguration', function () {
   var c = config();
   var acts = activities().map(function (a) {
     var s = settingsOf(c, a);
     return { name: a.name, kind: a.kind, shown: s.shown, screens: s.screens, buttons: s.buttons };
   });
-  Pebble.openURL('data:text/html;charset=utf-8,' + encodeURIComponent(page(c, acts)));
+  var check = c.updateCheck ? checkUpdate : function (done) { done({ text: 'Version ' + BUILD.version }); };
+  check(function (update) {
+    Pebble.openURL('data:text/html;charset=utf-8,' + encodeURIComponent(page(c, acts, update)));
+  });
 });
 
 Pebble.addEventListener('webviewclosed', function (e) {

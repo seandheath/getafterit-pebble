@@ -4,6 +4,7 @@
 # Feel free to customize this to your needs.
 #
 import os.path
+import json
 import time
 
 top = '.'
@@ -48,8 +49,11 @@ def build(ctx):
     ctx.env = cached_env
 
     ctx.set_group('bundle')
-    # Pre-alpha: each build's stamp, so its install starts from the default settings (src/pkjs/index.js).
-    ctx.path.make_node('src/pkjs/build.js').write('module.exports = {};\n'.format(int(time.time())))
+    # Pre-alpha: each build's stamp, so its install starts from the default settings, and its version, which the
+    # settings page compares with GitHub's newest release (src/pkjs/index.js).
+    version = json.loads(ctx.path.make_node('package.json').read())['version']
+    ctx.path.make_node('src/pkjs/build.js').write(
+        'module.exports = {};\n'.format(json.dumps({'stamp': int(time.time()), 'version': version})))
     ctx.pbl_bundle(binaries=binaries,
                    js=ctx.path.ant_glob(['src/pkjs/**/*.js', 'src/pkjs/**/*.json']),
                    js_entry_file='src/pkjs/index.js')

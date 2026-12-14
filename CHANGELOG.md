@@ -1,5 +1,9 @@
 # Changelog
 
+## release-0.4.5 (2026-12-14)
+
+- Settings page: shows the installed version and links a newer release's .pbw; Check GitHub for updates turns it off
+
 ## release-0.4.4 (2026-12-14)
 
 - Faster release builds: the Nix store, the Pebble SDK and the pebble-tool environment are cached between runs

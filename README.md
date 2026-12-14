@@ -28,6 +28,9 @@ is too old for the other, the watch says which to update.
 2. Open it and choose the Pebble app. The Pebble app installs it on the watch, where it appears in
    the app list as **Get After It**.
 
+The settings page shows the installed version and, unless **Check GitHub for updates** is off, a link to a newer
+release's `.pbw` to install the same way.
+
 Activities are set in the phone app; their watch screens and buttons, and the watch's other settings, on the
 watch app's settings page in the Pebble app. Besides the activity so far, a screen can show lap and split
 stats, time in heart rate zones, max speed, climb left on the route, daylight left and the ski day's runs,

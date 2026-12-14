@@ -95,6 +95,7 @@ function script(data, stats, overlays, mapFields, actions) {
       '<label class="row"><span>Double press within</span>' +
       select(DOUBLE_MS.map(function (ms) { return ms + ' ms'; }), DOUBLE_MS.indexOf(c.doubleMs),
         'c.doubleMs=' + JSON.stringify(DOUBLE_MS) + '[this.value]') + '</label>' +
+      check('Check GitHub for updates', c.updateCheck, 'c.updateCheck=this.checked') +
       '<h2>Buttons</h2><p>What each button does during an activity, for each kind of activity; an activity can have ' +
       'its own. The activity list and the summary keep theirs.</p>' +
       KINDS.map(function (k, kind) {
@@ -165,7 +166,14 @@ function script(data, stats, overlays, mapFields, actions) {
   render();
 }
 
-module.exports = function (config, activities) {
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// update: { text, url } from index.js's update check; url only when a newer release has a .pbw to install.
+module.exports = function (config, activities, update) {
+  var notice = escapeHtml(update.text);
+  if (update.url) notice = '<a href="' + escapeHtml(update.url) + '">' + notice + '</a>';
   var data = JSON.stringify({ config: config, activities: activities });
   return '<!DOCTYPE html><html><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Get After It</title><style>' +
@@ -175,8 +183,9 @@ module.exports = function (config, activities) {
     'select{max-width:60%}button{margin-left:4px}.add button{margin:4px 8px 4px 0}' +
     '.buttons select{width:27%}.cols span{width:27%;text-align:center;font-weight:bold}.buttons span,.cols span:first-child{width:56px}' +
     'details{margin:8px 0}summary{padding:8px 0;font-weight:bold}.act>summary{font-size:1.2em}' +
+    '.update{padding:12px 0;margin:0}' +
     '#save{position:fixed;left:16px;right:16px;bottom:16px;padding:14px;font-size:18px;background:#2e7d32;color:#fff;border:0;border-radius:8px}' +
-    '</style></head><body><div id="body"></div><button id="save" onclick="save()">Save</button><script>(' +
+    '</style></head><body><p class="update">' + notice + '</p><div id="body"></div><button id="save" onclick="save()">Save</button><script>(' +
     script.toString() + ')(' + data + ',' + JSON.stringify(STAT_NAMES) + ',' + JSON.stringify(OVERLAY_NAMES) + ',' +
     JSON.stringify(MAP_FIELDS) + ',' + JSON.stringify(ACTION_NAMES) + ')</script></body></html>';
 };
