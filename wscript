@@ -4,6 +4,7 @@
 # Feel free to customize this to your needs.
 #
 import os.path
+import time
 
 top = '.'
 out = 'build'
@@ -47,4 +48,8 @@ def build(ctx):
     ctx.env = cached_env
 
     ctx.set_group('bundle')
-    ctx.pbl_bundle(binaries=binaries)
+    # Pre-alpha: each build's stamp, so its install starts from the default settings (src/pkjs/index.js).
+    ctx.path.make_node('src/pkjs/build.js').write('module.exports = {};\n'.format(int(time.time())))
+    ctx.pbl_bundle(binaries=binaries,
+                   js=ctx.path.ant_glob(['src/pkjs/**/*.js', 'src/pkjs/**/*.json']),
+                   js_entry_file='src/pkjs/index.js')

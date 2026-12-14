@@ -1,7 +1,7 @@
 {
   "name": "getafterit",
   "author": "Sean Heath",
-  "version": "0.4.1",
+  "version": "0.4.3",
   "keywords": ["pebble-app", "fitness", "running", "hiking", "cycling", "walking", "skiing", "snowboarding", "workout", "gps", "map", "route", "heart-rate", "android"],
   "private": true,
   "dependencies": {},
@@ -10,7 +10,10 @@
     "uuid": "622e9f96-77f2-4786-aa7d-389cf4852561",
     "sdkVersion": "3",
     "targetPlatforms": ["emery"],
-    "capabilities": ["health"],
+    "capabilities": ["health", "configurable"],
+    "enableMultiJS": true,
+    "images": { "list": "https://raw.githubusercontent.com/seandheath/getafterit-pebble/main/store/icon-small.png",
+      "screenshot": "https://raw.githubusercontent.com/seandheath/getafterit-pebble/main/store/emery_1-map.png" },
     "watchapp": {
       "watchface": false
     },

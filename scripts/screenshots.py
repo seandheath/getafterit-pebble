@@ -1,5 +1,7 @@
 """README screenshots of the watch app, retaken from scratch: `make screenshots`, or only some
-with `make screenshots SHOTS="watch-map watch-stats"` (the names in WATCH, without .png).
+with `make screenshots SHOTS="watch-map watch-stats"` (the names in WATCH, without .png). To try other screens,
+give an activity's (the numbers ACTIVITIES has, seven a screen) and a folder to write to instead of docs/screenshots:
+`make screenshots SHOTS=watch-workout SCREENS="Workout=2,38,40,7,8,0,0" OUT=/tmp/shots`.
 
 Plays the phone's side of the AppMessage protocol to the emery emulator: runs around the Central Park
 Reservoir, a workout and a ski day. Map, elevation and tile downloads are cached in
@@ -140,16 +142,25 @@ def watch_map(center, lines, z=16):
     return bytes(out), (round(marker[0] - x0), round(marker[1] - y0))
 
 
-# The phone app's starter activities, as Settings.toWatch sends them: name, kind (0 GPS, 1 workout,
-# 2 ski) and each screen as a map byte then six stat slots.
+# The phone app's starter activities, as Settings.toWatch sends them: name and kind (0 GPS, 1 workout,
+# 2 ski); and each one's screens as the config page sends them (src/pkjs/index.js), a type byte (0 stats, 1 map,
+# 2 heart rate) then six stat slots.
 ACTIVITIES = {
     "Run": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
     "Hike": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
     "Bike": (0, [(1, 1, 2, 28, 6, 18, 0), (1, 10, 11, 3, 29, 18, 0), (0, 1, 2, 28, 29, 6, 7)]),
     "Walk": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
-    "Workout": (1, []),
+    "Workout": (1, [(2, 0, 0, 7, 8, 0, 0), (0, 2, 6, 7, 8, 38, 18)]),
     "Ski": (2, [(1, 28, 20, 21, 22, 18, 0), (1, 10, 23, 2, 24, 18, 0), (0, 28, 22, 20, 21, 23, 6)]),
 }
+
+
+# Each kind's buttons, as DEFAULT_BUTTONS in src/pkjs/index.js.
+BUTTONS = [
+    [10, 0, 12, 7, 8, 0, 1, 3, 2, 6, 9, 0, 0, 0, 0, 7, 0, 0, 1, 3, 2, 6, 0, 0, 0, 0, 0, 0, 5, 0, 11, 0, 0, 4, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 1, 3, 2, 6, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 4, 0, 0],
+    [10, 0, 12, 7, 8, 0, 1, 3, 0, 6, 9, 0, 0, 0, 0, 7, 0, 0, 1, 3, 0, 6, 0, 0, 0, 0, 0, 0, 5, 0, 11, 0, 0, 4, 0, 0],
+]
 
 
 def watch_activities(names):
@@ -171,10 +182,10 @@ def watch_shot(name):
     print("wrote", name, flush=True)
 
 
-def watch(res):
+def watch():
     from libpebble2.communication import PebbleConnection
     from libpebble2.protocol.apps import AppRunState, AppRunStateStart, AppRunStateStop
-    from libpebble2.services.appmessage import AppMessageService, ByteArray, Int32, Uint8, Uint16, Uint32
+    from libpebble2.services.appmessage import AppMessageService, ByteArray, CString, Int32, Uint8, Uint16, Uint32
     from pebble_tool.sdk.emulator import ManagedEmulatorTransport
 
     conn = PebbleConnection(ManagedEmulatorTransport("emery"))
@@ -189,12 +200,11 @@ def watch(res):
     def settings(extra=(), mode="Run"):
         names = ["Run", "Hike", "Bike", "Walk", "Workout", *extra]
         records, screens = watch_activities(names)
-        msg = {140: Int32(1), 141: Int32(0), 142: Int32(190), 143: Int32(2), 148: ByteArray(bytes([95, 114, 133, 152, 171])),
-               145: ByteArray(records), 146: Int32(names.index(mode)), 151: Int32(0),
-               153: Uint16(1 << 8)}  # protocol 1.0
-        if screens[mode]:
-            msg[152] = ByteArray(screens[mode])  # none for a workout
-        send(msg)
+        send({140: Int32(1), 142: Int32(190), 148: ByteArray(bytes([95, 114, 133, 152, 171])),
+              145: ByteArray(records), 146: Int32(names.index(mode)), 160: Int32(2000),
+              153: Uint16(2 << 8)})  # protocol 2.0
+        # Then, as the config page does, the screens and buttons of the activity in hand.
+        send({158: CString(mode.upper()), 152: ByteArray(screens[mode]), 170: ByteArray(bytes(BUTTONS[ACTIVITIES[mode][0]]))})
 
     def metrics(dist_m, moving_s, pace_s_km, gain, loss, hr, ski=(0, 0, 0, 0, 0)):
         runs, down, vert, top_cms, state = ski
@@ -221,48 +231,73 @@ def watch(res):
         send({111: Uint8(1)})  # stopped, so the run isn't saved for the next one
         restart()
 
+    def reservoir():
+        """Following the reservoir route a quarter of the way round, 7:43 in."""
+        res = Reservoir()
+        send({110: Uint8(1)})
+        restart(by=463)
+        settings()  # as the phone does when the app opens: the watch keeps no screens of its own
+        trail = [res.where(s)[:2] for s in range(0, int(res.length * 0.24), 10)]
+        img, (mx, my) = watch_map(trail[-1], [(res.route, (255, 0, 255)), (trail, (0, 0, 255))])
+        for off in range(0, len(img), 4000):
+            send({130: Int32(off), 131: ByteArray(img[off:off + 4000])}, wait=0.3)
+        send({132: Int32(mx), 133: Int32(my), 134: Int32(-1), 128: Int32(int(res.length * 0.76)), 129: Uint8(0)})
+        for k in range(5):
+            metrics(1530 + k * 3, 463 + k, 298, 9, 7, 152 + k % 2)
+        watch_shot("watch-map.png")
+        pebble("emu-button", "click", "up")  # back round to the last screen, the stats page
+        time.sleep(1)
+        watch_shot("watch-stats.png")
+
+    def workout():
+        """Three minutes into a workout, heart rate climbing."""
+        relaunch()
+        settings(mode="Workout")
+        send({110: Uint8(1)})
+        restart(by=200)
+        settings(mode="Workout")  # over the screens the config page sends on opening
+        for k, hr in enumerate([148, 152, 155, 158, 161, 161]):
+            metrics(0, 185 + k * 5, 0, 0, 0, hr)
+        watch_shot("watch-workout.png")
+
+    def ski():
+        """Mid-afternoon on a ski day, on a run."""
+        relaunch()
+        settings(extra=("Ski",), mode="Ski")
+        send({110: Uint8(1)})
+        for k in range(3):  # metres, seconds, cm/s
+            metrics(30200, 9100 + k, 80, 4700, 4604, 138, ski=(11, 14900, 3520, 1283, 1))
+        pebble("emu-button", "click", "up")
+        time.sleep(1)
+        watch_shot("watch-ski.png")
+
     relaunch()  # the emulator keeps the app's storage, so a run it saved before could still be going
     settings()
     watch_shot("watch-picker.png")
-
-    # Following the reservoir route a quarter of the way round, 7:43 in.
-    send({110: Uint8(1)})
-    restart(by=463)
-    settings()  # as the phone does when the app opens: the watch keeps no screens of its own
-    trail = [res.where(s)[:2] for s in range(0, int(res.length * 0.24), 10)]
-    img, (mx, my) = watch_map(trail[-1], [(res.route, (255, 0, 255)), (trail, (0, 0, 255))])
-    for off in range(0, len(img), 4000):
-        send({130: Int32(off), 131: ByteArray(img[off:off + 4000])}, wait=0.3)
-    send({132: Int32(mx), 133: Int32(my), 134: Int32(-1), 128: Int32(int(res.length * 0.76)), 129: Uint8(0)})
-    for k in range(5):
-        metrics(1530 + k * 3, 463 + k, 298, 9, 7, 152 + k % 2)
-    watch_shot("watch-map.png")
-    pebble("emu-button", "click", "up")  # back round to the last screen, the stats page
-    time.sleep(1)
-    watch_shot("watch-stats.png")
-
-    relaunch()
-    settings(mode="Workout")
-    send({110: Uint8(1)})
-    restart(by=200)
-    for k, hr in enumerate([148, 152, 155, 158, 161, 161]):
-        metrics(0, 185 + k * 5, 0, 0, 0, hr)
-    watch_shot("watch-workout.png")
-
-    relaunch()
-    settings(extra=("Ski",), mode="Ski")
-    send({110: Uint8(1)})
-    for k in range(3):  # mid-afternoon on a run: metres, seconds, cm/s
-        metrics(30200, 9100 + k, 80, 4700, 4604, 138, ski=(11, 14900, 3520, 1283, 1))
-    pebble("emu-button", "click", "up")
-    time.sleep(1)
-    watch_shot("watch-ski.png")
+    # Only the scenes of the shots asked for are played.
+    if wanted("watch-map", "watch-stats"):
+        reservoir()
+    if wanted("watch-workout"):
+        workout()
+    if wanted("watch-ski"):
+        ski()
     send({111: Uint8(1)})  # make screenshots closes the emulator once this exits: libpebble2's reader thread can't be stopped and dies loudly with it
 
 
 def main():
-    global CHOSEN
-    asked = {a.removesuffix(".png") for a in sys.argv[1:]}
+    global CHOSEN, OUT
+    args = sys.argv[1:]
+    while args and args[0] in ("--out", "--screens"):
+        flag, value, args = args[0], args[1], args[2:]
+        if flag == "--out":
+            OUT = value
+            continue
+        name, numbers = value.split("=")
+        numbers = [int(n) for n in numbers.split(",")]
+        if name not in ACTIVITIES or len(numbers) % 7:
+            sys.exit(f"--screens wants one of {', '.join(ACTIVITIES)}=, then seven numbers a screen: {value}")
+        ACTIVITIES[name] = (ACTIVITIES[name][0], [numbers[i:i + 7] for i in range(0, len(numbers), 7)])
+    asked = {a.removesuffix(".png") for a in args}
     if asked - CHOSEN:
         sys.exit(f"no such screenshot: {' '.join(sorted(asked - CHOSEN))}; they are {' '.join(WATCH)}")
     CHOSEN = asked or CHOSEN
@@ -272,7 +307,7 @@ def main():
     # A fresh watch emulator, whose clock is this computer's; [watch] only moves it forward.
     subprocess.run(["pebble", "kill"], capture_output=True)
     pebble("install", pbw[0])
-    watch(Reservoir())
+    watch()
 
 
 if __name__ == "__main__":

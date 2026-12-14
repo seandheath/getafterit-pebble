@@ -2,3 +2,4 @@ build/
 .venv/
 node_modules/
 .lock-waf*
+src/pkjs/build.js

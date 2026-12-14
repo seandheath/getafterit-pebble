@@ -1,5 +1,15 @@
 # Changelog
 
+## release-0.4.3 (2026-12-14)
+
+- Heart rate screen for any activity, with optional rows of stats above and below; workouts start with a heart rate screen and a stats screen
+- Workout timer on the watch: phase, time left, round and work time, with a buzz at each phase; Round shows the rounds left in a countdown and counts laps without a timer
+- Programmable buttons: press, hold and double press on each screen, per activity type or per activity
+- Laps and splits from the phone
+- Activity settings fold under each activity on the settings page
+- Average pace and speed use moving time
+- A rejected screen setting shows its error on the watch
+
 ## release-0.4.1 (2026-12-10)
 
 - Version 0.4.1
