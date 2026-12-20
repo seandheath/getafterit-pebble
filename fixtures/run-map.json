@@ -1,0 +1,16 @@
+{
+  "activity": "Run",
+  "running": true,
+  "stats": {
+    "TIME_S": 1712,
+    "DISTANCE": 5230,
+    "PACE_CURRENT": 318,
+    "TIME": 1700,
+    "HR": 158,
+    "REMAIN": 4800,
+    "ROUTE_LAPS": 1,
+    "LAP_REMAIN": 4800,
+    "OFF_COURSE": 0
+  },
+  "map": true
+}

@@ -1,0 +1,10 @@
+{
+  "activity": "Workout",
+  "screens": [[2, 58, 60, 2, 7, 0, 0, 0]],
+  "running": true,
+  "stats": {
+    "TIME_S": 742, "HR": 152, "LAP": 6, "LAP_S": 67,
+    "TIMER_ROUND": 6, "TIMER_ROUNDS": 8, "TIMER_PHASE": 0, "TIMER_LEFT_S": 23, "TIMER_ROUND_S": 67, "TIMER_WORK_S": 517,
+    "TIMER_MODE": 2, "TIMER_SET_WORK_S": 90, "TIMER_SET_REST_S": 45, "TIMER_CAP_S": 0, "TIMER_DONE_WORK_S": 450
+  }
+}

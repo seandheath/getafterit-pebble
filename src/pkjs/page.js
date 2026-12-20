@@ -3,7 +3,7 @@
 
 // Order matches the Stat enum in src/c/main.c.
 var STAT_NAMES = [
-  'None', 'Distance', 'Elapsed time', 'Moving time', 'Current pace', 'Average pace',
+  'None', 'Distance', 'Time', 'Moving time', 'Current pace', 'Average pace',
   'Heart rate', 'Average HR', 'Max HR', 'HR zone', 'Elevation', 'Elevation gain',
   'Elevation loss', 'Distance to go', 'ETA', 'Lap time', 'Lap pace', 'Cadence',
   'Clock', 'Battery', 'Ski runs', 'Vertical', 'Top speed', 'Downhill distance', 'Lift or run',
@@ -13,7 +13,8 @@ var STAT_NAMES = [
   'Time in zone 3 and above', 'Time in zone 4 and above', 'Time in zone 5', 'Max speed', 'Climb to go',
   'Daylight left', 'Last run: vertical', 'Last run: time', 'Last run: top speed', 'Last run: average speed',
   'Last run: distance', 'Longest run', 'Tallest run', 'Peak altitude', 'Average vertical per run', 'Time on runs',
-  'Time on lifts', 'Above base', 'Round', 'Work time'
+  'Time on lifts', 'Above base', 'Round', 'Work time', 'Round time',
+  'Elapsed time (pauses included)'
 ];
 // Order matches the Action enum in src/c/main.c.
 var ACTION_NAMES = [
@@ -22,9 +23,10 @@ var ACTION_NAMES = [
 ];
 var OVERLAY_NAMES = ['Map only', 'Bottom bar (2 fields)', 'Corners and top centre (5 fields)'];
 var MAP_FIELDS = ['Top left', 'Top right', 'Bottom left', 'Bottom right', 'Top centre'];
+var SHOWS = ['Always', 'Only with a route', 'Only without a route'];
 
-// Runs in the page: [data] is { config, activities }, each activity { name, kind, shown, screens }.
-function script(data, stats, overlays, mapFields, actions) {
+// Runs in the page: [data] is { config, activities }, each activity { name, kind, shown, screens, summary, buttons }.
+function script(data, stats, overlays, mapFields, actions, shows) {
   var acts = data.activities;
   var c = data.config;
   function select(options, value, onchange) {
@@ -61,11 +63,24 @@ function script(data, stats, overlays, mapFields, actions) {
     var s = acts[a].screens[i];
     var fields = s[0] === 1 ? mapFields : [1, 2, 3, 4, 5, 6].map(function (n) { return 'Field ' + n; });
     var n = acts[a].screens.length;
+    // Only GPS activities follow routes.
+    var show = acts[a].kind !== 0 ? '' : '<label class="row"><span>Shows</span>' +
+      select(shows, s[7], 'acts[' + a + '].screens[' + i + '][7]=+this.value') + '</label>';
     return '<div class="screen"><div class="head">Screen ' + (i + 1) + ' · ' + SCREEN_TYPES[s[0]] +
       '<span><button ' + (i ? '' : 'disabled ') + 'onclick="move(' + a + ',' + i + ',-1)">Up</button>' +
       '<button ' + (i < n - 1 ? '' : 'disabled ') + 'onclick="move(' + a + ',' + i + ',1)">Down</button>' +
       '<button ' + (n > 1 ? '' : 'disabled ') + 'onclick="removeScreen(' + a + ',' + i + ')">Remove</button></span></div>' +
-      (s[0] === 2 ? hrRows(a, i) : fields.map(function (f, k) { return slot(a, i, k + 1, f); }).join('')) + '</div>';
+      show + (s[0] === 2 ? hrRows(a, i) : fields.map(function (f, k) { return slot(a, i, k + 1, f); }).join('')) + '</div>';
+  }
+  // The stats after Stop, in order; None is left out.
+  function summary(a) {
+    var list = acts[a].summary;
+    return '<div class="screen"><div class="head">After Stop</div>' + list.map(function (st, k) {
+      return '<div class="row">' + select(stats, st, 'acts[' + a + '].summary[' + k + ']=+this.value') +
+        '<span><button ' + (k ? '' : 'disabled ') + 'onclick="moveStat(' + a + ',' + k + ',-1)">Up</button>' +
+        '<button ' + (k < list.length - 1 ? '' : 'disabled ') + 'onclick="moveStat(' + a + ',' + k + ',1)">Down</button>' +
+        '<button onclick="removeStat(' + a + ',' + k + ')">Remove</button></span></div>';
+    }).join('') + '<div class="add"><button ' + (list.length < 24 ? '' : 'disabled ') + 'onclick="addStat(' + a + ')">Add stat</button></div></div>';
   }
   var SCREEN_TYPES = ['stats', 'map', 'heart rate'];
   var KINDS = ['GPS activities', 'Workouts', 'Skiing'];
@@ -114,6 +129,7 @@ function script(data, stats, overlays, mapFields, actions) {
       body += '<div class="add">' + (act.kind === 1 ? '' : '<button onclick="addScreen(' + a + ',1)">Add map screen</button>') +
         '<button onclick="addScreen(' + a + ',0)">Add stats screen</button>' +
         '<button onclick="addScreen(' + a + ',2)">Add heart rate screen</button></div>';
+      body += summary(a);
       html += fold('a' + a, act.name, body, 'act');
     });
     document.getElementById('body').innerHTML = html;
@@ -129,7 +145,15 @@ function script(data, stats, overlays, mapFields, actions) {
   };
   window.removeScreen = function (a, i) { acts[a].screens.splice(i, 1); render(); };
   // A heart rate screen starts with its bottom row: average and max HR.
-  window.addScreen = function (a, type) { acts[a].screens.push(type === 2 ? [2, 0, 0, 7, 8, 0, 0] : [type, 0, 0, 0, 0, 0, 0]); render(); };
+  window.addScreen = function (a, type) { acts[a].screens.push(type === 2 ? [2, 0, 0, 7, 8, 0, 0, 0] : [type, 0, 0, 0, 0, 0, 0, 0]); render(); };
+  window.moveStat = function (a, k, step) {
+    var list = acts[a].summary;
+    list.splice(k + step, 0, list.splice(k, 1)[0]);
+    render();
+  };
+  window.removeStat = function (a, k) { acts[a].summary.splice(k, 1); render(); };
+  // A new stat starts as Time.
+  window.addStat = function (a) { acts[a].summary.push(2); render(); };
   // A row turned on starts as its default: zone times on top, average and max HR below.
   window.setRow = function (a, i, k, on) {
     var s = acts[a].screens[i];
@@ -141,7 +165,8 @@ function script(data, stats, overlays, mapFields, actions) {
     acts[a].buttons = own ? c.buttons[acts[a].kind].slice() : null;
     render();
   };
-  // Why [act]'s buttons leave it without a way to pause on a screen it shows, or to resume or stop; null if they don't.
+  // Why [act]'s settings can't be kept: its buttons leave no way to pause on a screen it shows, or to resume or
+  // stop, or its screens or summary fall short; null if they don't.
   function stuck(act) {
     var b = act.buttons || c.buttons[act.kind];
     function offers(place, action) { return b.slice(place * 12, place * 12 + 12).indexOf(action) >= 0; }
@@ -151,6 +176,9 @@ function script(data, stats, overlays, mapFields, actions) {
     if (stats && !offers(1, 3)) return 'nothing pauses on the stats screen';
     if (!offers(2, 4)) return 'nothing resumes while paused';
     if (!offers(2, 5)) return 'nothing stops while paused';
+    function shown(route) { return act.screens.some(function (s) { return s[7] !== (route ? 2 : 1); }); }
+    if (!shown(true) || !shown(false)) return 'it needs a screen shown with a route and one without';
+    if (!act.summary.length || act.summary.indexOf(0) >= 0) return 'its summary needs a stat in every row';
     return null;
   }
   window.save = function () {
@@ -167,7 +195,7 @@ function script(data, stats, overlays, mapFields, actions) {
       }
     }
     c.activities = {};
-    acts.forEach(function (a) { c.activities[a.name] = { shown: a.shown, screens: a.screens, buttons: a.buttons }; });
+    acts.forEach(function (a) { c.activities[a.name] = { shown: a.shown, screens: a.screens, summary: a.summary, buttons: a.buttons }; });
     location.href = 'pebblejs://close#' + encodeURIComponent(JSON.stringify(c));
   };
   render();
@@ -194,5 +222,5 @@ module.exports = function (config, activities, update) {
     '#save{position:fixed;left:16px;right:16px;bottom:16px;padding:14px;font-size:18px;background:#2e7d32;color:#fff;border:0;border-radius:8px}' +
     '</style></head><body><p class="update">' + notice + '</p><div id="body"></div><button id="save" onclick="save()">Save</button><script>(' +
     script.toString() + ')(' + data + ',' + JSON.stringify(STAT_NAMES) + ',' + JSON.stringify(OVERLAY_NAMES) + ',' +
-    JSON.stringify(MAP_FIELDS) + ',' + JSON.stringify(ACTION_NAMES) + ')</script></body></html>';
+    JSON.stringify(MAP_FIELDS) + ',' + JSON.stringify(ACTION_NAMES) + ',' + JSON.stringify(SHOWS) + ')</script></body></html>';
 };

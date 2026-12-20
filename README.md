@@ -39,8 +39,9 @@ lifts and altitude.
 ## Using it
 
 - The app opens on the list of activities. **Up / Down** choose, **Select** picks.
-- **Hold Select** to start. Before starting, **Back** returns to the list. You can also start from
-  the phone.
+- **Hold Select** to start, with or without the phone in reach. Before starting, **Back** returns to the list.
+  You can also start from the phone. **Get ready** on the phone opens the watch on that activity with its
+  workout timer, so you can walk away with the watch and start there.
 
 <table><tr><td align="center" valign="top"><img src="docs/screenshots/watch-picker.png" width="200" alt="The watch's activity list"><br><sub>The watch's activity list</sub></td></tr></table>
 
@@ -61,21 +62,27 @@ time; a pressed one asks you to press the same button again. **Double press with
 quickly the second press must follow. The activity list and the summary keep their buttons.
 
 Each activity's screens are map, stats or heart rate screens, added and ordered on the settings page;
-a workout starts with a heart rate screen and a stats screen, and has no map. The heart rate screen shows your heart rate
+a workout starts with a heart rate screen and a stats screen, and has no map. A GPS activity's screen can show
+always, only while following a route or only without one: out of the box a route opens on its map, and without one
+the stats come first and the map last. The heart rate screen shows your heart rate
 on its zone arc with the time inside it, and can have a row of two stats above and below; the arc
-shrinks to fit.
+shrinks to fit. The summary after Stop lists the stats set for it on the same page.
+
+The phone's own activities start with their watch screens and summary, and one copied on the phone starts
+with the watch settings of the activity it was copied from.
 
 With a workout timer set on the phone, the heart rate screen shows the phase and the time left in it in
-place of the time; the Round and Work time stats show the round (the rounds left, for a round countdown) and the work so far. Without a timer, Round counts laps. A new round of work buzzes long, rest buzzes twice and the end three
+place of the time; the Round, Round time and Work time stats show the round (the rounds left, for a round countdown), the time into it and the work so far; without a timer they stay empty. A new round of work buzzes long, rest buzzes twice and the end three
 times. Lap ends a round counter's or countdown's round, or a round window's work.
 
 <table><tr><td align="center" valign="top"><img src="docs/screenshots/watch-map.png" width="200" alt="Map screen: the route in magenta, your trail in blue"><br><sub>Map screen: the route in magenta, your trail in blue</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-stats.png" width="200" alt="Stats screen of a map activity"><br><sub>Stats screen of a map activity</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-workout.png" width="200" alt="Workout: heart rate on its zone arc"><br><sub>Workout: heart rate on its zone arc</sub></td><td align="center" valign="top"><img src="docs/screenshots/watch-ski.png" width="200" alt="The watch on a ski day: speed, top speed, runs, vertical and downhill distance"><br><sub>The watch on the slopes</sub></td></tr></table>
 
-The phone holds the recording. Starting, pausing, resuming, bookmarking and laps need it: while the watch
-can't reach it they show "Watch disconnected" and change nothing. Stopping asks first; confirmed, the
-watch stops, and the phone, which records on meanwhile, stops at that moment once they reconnect.
-While apart, or with the watch app closed (a background worker takes over), the watch keeps heart
-rate and fills the phone's gaps with it when they reconnect.
+The phone holds the recording, and starting needs it. Once started, the watch carries on without it:
+laps, bookmarks, pauses and resumes it can't send are kept with their times, the workout timer runs on
+the watch, and when they reconnect the phone places each at the moment it was pressed. Stopping asks
+first; confirmed, the watch stops, and the phone, which records on meanwhile, stops at that moment once
+they reconnect. While apart, or with the watch app closed (a background worker takes over), the watch
+keeps heart rate and fills the phone's gaps with it when they reconnect.
 
 ## Development
 

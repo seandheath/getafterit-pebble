@@ -1,13 +1,13 @@
 """README screenshots of the watch app, retaken from scratch: `make screenshots`, or only some
 with `make screenshots SHOTS="watch-map watch-stats"` (the names in WATCH, without .png). To try other screens,
-give an activity's (the numbers ACTIVITIES has, seven a screen) and a folder to write to instead of docs/screenshots:
-`make screenshots SHOTS=watch-workout SCREENS="Workout=2,38,40,7,8,0,0" OUT=/tmp/shots`.
+give an activity's (the numbers ACTIVITIES has, eight a screen) and a folder to write to instead of docs/screenshots:
+`make screenshots SHOTS=watch-workout SCREENS="Workout=2,38,40,7,8,0,0,0" OUT=/tmp/shots`.
 
 Plays the phone's side of the AppMessage protocol to the emery emulator: runs around the Central Park
 Reservoir, a workout and a ski day. Map, elevation and tile downloads are cached in
 ~/.cache/getafterit-screenshots. Runs under pebble-env, whose venv has libpebble2 and Pillow.
 """
-import glob, io, json, math, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+import io, json, math, os, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 
 from PIL import Image
 
@@ -111,7 +111,7 @@ def world(lat, lon, z):
 
 
 def watch_map(center, lines, z=16):
-    """The north-up GColor8 image MapSession sends: composeView and toGColor8 in map/MapMath.kt."""
+    """The north-up 16-colour image and its palette the phone sends: toPalette16 in pebble/WatchMap.kt."""
     cx, cy = world(*center, z)
     x0, y0 = int(cx - W / 2), int(cy - H / 2)
     img = Image.new("RGB", (W, H))
@@ -130,29 +130,43 @@ def watch_map(center, lines, z=16):
                     for x in range(cu - 1, cu + 2):
                         if 0 <= x < W and 0 <= y < H:
                             px[x, y] = rgb
-    out = bytearray(W * H)
+    def gcolor8(rgb):
+        c = 0xC0
+        for ch, value in enumerate(rgb):
+            c |= min(3, max(0, round(value / 85))) << (4 - ch * 2)
+        return c
+
+    counts = [0] * 256
     for y in range(H):
         for x in range(W):
-            offset = (BAYER[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 85
-            c = 0xC0
-            for ch, value in enumerate(px[x, y]):
-                c |= min(3, max(0, round((value + offset) / 85))) << (4 - ch * 2)
-            out[y * W + x] = c
+            counts[gcolor8(px[x, y])] += 1
+    palette = sorted(range(256), key=lambda c: -counts[c])[:16]
+    levels = [[(c >> (4 - ch * 2) & 3) * 85 for ch in range(3)] for c in palette]
+    out = bytearray(W * H // 2)
+    for y in range(H):
+        for x in range(W):
+            offset = int((BAYER[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 85)
+            want = [v + offset for v in px[x, y]]
+            index = min(range(16), key=lambda i: sum((l - w) ** 2 for l, w in zip(levels[i], want)))
+            out[(y * W + x) // 2] |= index << (4 if x % 2 == 0 else 0)
     marker = world(*lines[-1][0][-1], z)
-    return bytes(out), (round(marker[0] - x0), round(marker[1] - y0))
+    return bytes(palette), bytes(out), (round(marker[0] - x0), round(marker[1] - y0))
 
 
 # The phone app's starter activities, as Settings.toWatch sends them: name and kind (0 GPS, 1 workout,
-# 2 ski); and each one's screens as the config page sends them (src/pkjs/index.js), a type byte (0 stats, 1 map,
-# 2 heart rate) then six stat slots.
+# 2 ski); each one's screens as the config page sends them (src/pkjs/index.js's DEFAULTS), a type byte (0 stats,
+# 1 map, 2 heart rate), six stat slots, then when it shows (0 always, 1 with a route, 2 without); and its summary.
+_RUN = [(1, 1, 2, 4, 6, 18, 0, 1), (0, 2, 1, 4, 5, 6, 7, 0), (0, 25, 15, 31, 16, 32, 33, 0), (2, 2, 1, 38, 7, 0, 0, 0),
+        (1, 1, 2, 4, 6, 18, 0, 2)]
 ACTIVITIES = {
-    "Run": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
-    "Hike": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
-    "Bike": (0, [(1, 1, 2, 28, 6, 18, 0), (1, 10, 11, 3, 29, 18, 0), (0, 1, 2, 28, 29, 6, 7)]),
-    "Walk": (0, [(1, 1, 2, 4, 6, 18, 0), (1, 10, 11, 3, 5, 18, 0), (0, 1, 2, 4, 5, 6, 7)]),
-    "Workout": (1, [(2, 0, 0, 7, 8, 0, 0), (0, 2, 6, 7, 8, 38, 18)]),
-    "Ski": (2, [(1, 28, 20, 21, 22, 18, 0), (1, 10, 23, 2, 24, 18, 0), (0, 28, 22, 20, 21, 23, 6)]),
+    "Run": (0, _RUN),
+    "Hike": (0, [(1, 1, 2, 44, 45, 18, 0, 1), (0, 2, 1, 11, 10, 4, 6, 0), (2, 2, 1, 38, 7, 0, 0, 0), (1, 1, 2, 11, 10, 18, 0, 2)]),
+    "Bike": (0, [(1, 28, 1, 2, 6, 18, 0, 1), (0, 28, 1, 2, 11, 6, 29, 0), (1, 28, 1, 2, 6, 18, 0, 2), (0, 25, 15, 31, 30, 32, 43, 0)]),
+    "Walk": (0, _RUN),
+    "Workout": (1, [(2, 58, 60, 2, 7, 0, 0, 0), (0, 2, 6, 7, 8, 38, 18, 0)]),
+    "Ski": (2, [(0, 20, 21, 28, 22, 24, 2, 0), (0, 46, 47, 48, 49, 50, 20, 0), (1, 28, 20, 21, 22, 18, 0, 0)]),
 }
+SUMMARIES = [[1, 2, 3, 5, 11, 7, 8, 61], [2, 7, 8, 25, 58, 59, 61], [20, 21, 22, 23, 2, 7, 8]]
 
 
 # Each kind's buttons, as DEFAULT_BUTTONS in src/pkjs/index.js.
@@ -163,10 +177,28 @@ BUTTONS = [
 ]
 
 
+# Each activity's color in the phone app's STARTER_ACTIVITIES, as ARGB.
+COLORS = {"Run": 0x1E88E5, "Hike": 0x43A047, "Bike": 0x8E24AA, "Walk": 0x00ACC1, "Workout": 0xFB8C00, "Ski": 0xD81B60}
+
+
+def pebble_color(rgb):
+    """The nearest Pebble color, as the phone's SettingsMessage sends it."""
+    return 0xC0 | sum(((rgb >> shift & 0xFF) + 42) // 85 << (shift // 4) for shift in (16, 8, 0))
+
+
 def watch_activities(names):
     """SET_ACTIVITIES records for [names] and each one's SET_SCREENS bytes."""
-    records = b"".join(n.upper().encode() + b"\0" + bytes([ACTIVITIES[n][0]]) for n in names)
+    records = b"".join(n.upper().encode() + b"\0" + bytes([ACTIVITIES[n][0], pebble_color(COLORS[n])]) + n.upper().encode() + b"\0\0"
+                       for n in names)
     return records, {n: b"".join(bytes(sc) for sc in ACTIVITIES[n][1]) for n in names}
+
+
+def config_message(mode, screens):
+    """What the config page sends for the activity in hand: its screens, buttons and summary."""
+    from libpebble2.services.appmessage import ByteArray, CString
+    kind = ACTIVITIES[mode][0]
+    return {158: CString(mode.upper()), 152: ByteArray(screens[mode]), 170: ByteArray(bytes(BUTTONS[kind])),
+            199: ByteArray(bytes(SUMMARIES[kind]))}
 
 def pebble(*args):
     subprocess.run(["pebble", *args, "--emulator", "emery"], check=True, capture_output=True)
@@ -204,7 +236,7 @@ def watch():
               145: ByteArray(records), 146: Int32(names.index(mode)), 160: Int32(2000),
               153: Uint16(2 << 8)})  # protocol 2.0
         # Then, as the config page does, the screens and buttons of the activity in hand.
-        send({158: CString(mode.upper()), 152: ByteArray(screens[mode]), 170: ByteArray(bytes(BUTTONS[ACTIVITIES[mode][0]]))})
+        send(config_message(mode, screens))
 
     def metrics(dist_m, moving_s, pace_s_km, gain, loss, hr, ski=(0, 0, 0, 0, 0)):
         runs, down, vert, top_cms, state = ski
@@ -238,9 +270,12 @@ def watch():
         restart(by=463)
         settings()  # as the phone does when the app opens: the watch keeps no screens of its own
         trail = [res.where(s)[:2] for s in range(0, int(res.length * 0.24), 10)]
-        img, (mx, my) = watch_map(trail[-1], [(res.route, (255, 0, 255)), (trail, (0, 0, 255))])
+        palette, img, (mx, my) = watch_map(trail[-1], [(res.route, (255, 0, 255)), (trail, (0, 0, 255))])
         for off in range(0, len(img), 4000):
-            send({130: Int32(off), 131: ByteArray(img[off:off + 4000])}, wait=0.3)
+            piece = {130: Int32(off), 131: ByteArray(img[off:off + 4000])}
+            if off == 0:
+                piece[197] = ByteArray(palette)
+            send(piece, wait=0.3)
         send({132: Int32(mx), 133: Int32(my), 134: Int32(-1), 128: Int32(int(res.length * 0.76)), 129: Uint8(0)})
         for k in range(5):
             metrics(1530 + k * 3, 463 + k, 298, 9, 7, 152 + k % 2)
@@ -294,19 +329,19 @@ def main():
             continue
         name, numbers = value.split("=")
         numbers = [int(n) for n in numbers.split(",")]
-        if name not in ACTIVITIES or len(numbers) % 7:
-            sys.exit(f"--screens wants one of {', '.join(ACTIVITIES)}=, then seven numbers a screen: {value}")
-        ACTIVITIES[name] = (ACTIVITIES[name][0], [numbers[i:i + 7] for i in range(0, len(numbers), 7)])
+        if name not in ACTIVITIES or len(numbers) % 8:
+            sys.exit(f"--screens wants one of {', '.join(ACTIVITIES)}=, then eight numbers a screen: {value}")
+        ACTIVITIES[name] = (ACTIVITIES[name][0], [numbers[i:i + 8] for i in range(0, len(numbers), 8)])
     asked = {a.removesuffix(".png") for a in args}
     if asked - CHOSEN:
         sys.exit(f"no such screenshot: {' '.join(sorted(asked - CHOSEN))}; they are {' '.join(WATCH)}")
     CHOSEN = asked or CHOSEN
-    pbw = glob.glob(os.path.join(ROOT, "build", "*.pbw"))
-    if not pbw:
-        sys.exit("build/*.pbw is missing; make build")
+    pbw = os.path.join(ROOT, "build", "getafterit-pebble.pbw")  # not a release's copy beside it
+    if not os.path.exists(pbw):
+        sys.exit("build/getafterit-pebble.pbw is missing; make build")
     # A fresh watch emulator, whose clock is this computer's; [watch] only moves it forward.
     subprocess.run(["pebble", "kill"], capture_output=True)
-    pebble("install", pbw[0])
+    pebble("install", pbw)
     watch()
 
 

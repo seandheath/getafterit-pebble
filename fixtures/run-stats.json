@@ -1,0 +1,6 @@
+{
+  "activity": "Run",
+  "screens": [[0, 1, 2, 4, 5, 6, 7, 0]],
+  "running": true,
+  "stats": {"TIME_S": 1712, "DISTANCE": 5230, "PACE_CURRENT": 318, "TIME": 1700, "GAIN": 41, "LOSS": 38, "HR": 158, "LAP": 3, "LAP_S": 512}
+}

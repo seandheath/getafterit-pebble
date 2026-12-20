@@ -15,7 +15,7 @@
 #define HEADER_H 24
 #define ACTION_BAR_W 30
 // Companion (Android) command keys; fixed numbers outside the generated message keys.
-#define CMD_START_KEY 1
+#define RUN_AT_KEY 1    // with every state while a run is under way: its start, Unix seconds; the phone joins a run it missed
 #define CMD_STOP_KEY 2
 #define ZOOM_KEY 3
 #define SCROLL_X_KEY 4  // map dragged away from the runner, screen pixels
@@ -30,7 +30,7 @@
 #define STORAGE_KEY 14   // after new activities: the bytes of them that couldn't be kept, 0 when all were
 #define WORKOUT_KEY 15   // a piece of a run's heart rate: uint16 offset, then its bytes
 #define WORKOUT_END_KEY 16  // the queued workout's length, after its last piece; the ack means it's saved
-#define QUEUED_KEY 17    // with the hello: runs still to send
+#define QUEUED_KEY 17    // while there are any: runs still to send, which the phone waits for rather than sending its run
 #define LAP_KEY 18       // the runner asked for a new lap; the phone starts it and sends the lap number back
 #define STOPPED_KEY 19   // with WORKOUT_END: the run was stopped, not sent while in progress
 // The phone/watch protocol, major << 8 | minor, in every message to the phone. Majors must match;
@@ -45,7 +45,10 @@
 #define DRAG_MIN_PX 6   // smaller finger movements are taps, not drags
 // Companion → watch keys. Lengths in meters, pace in seconds per km.
 #define CO_RUN_STARTED 110
-#define CO_RUN_STOPPED 111
+#define CO_RUN_STOPPED 111  // no run, nor one set up: a run here stops, and a ready one goes back to the list
+// With no run: set up on the phone and waiting for Start, with the workout timer's mode, work, rest, cap and rounds
+// (CO_TIMER_*) when there is one, to run here from the start if the phone is out of reach.
+#define CO_READY 201
 #define CO_RUN_PAUSED 117  // the phone's pause state, which the watch shows; with CO_RUN_STARTED and on each change
 // Ski totals, sent with the run totals: downhill distance, run/lift state (SkiState on the phone),
 // runs, vertical descent in meters and top speed in cm/s.
@@ -86,6 +89,13 @@
 #define CO_TIMER_LEFT_S 169
 #define CO_TIMER_WORK_S 172
 #define CO_TIMER_ROUND_S 173
+// With them, for the watch to run the timer on while it can't reach the phone: the mode (a TimerMode), the work,
+// rest and cap (0 for none) seconds as set, and the finished rounds' work in seconds.
+#define CO_TIMER_MODE 192
+#define CO_TIMER_SET_WORK_S 193
+#define CO_TIMER_SET_REST_S 194
+#define CO_TIMER_CAP_S 195
+#define CO_TIMER_DONE_WORK_S 196
 // With the run totals: seconds in the zone the heart rate is in now, and in zones 2+, 3+, 4+ and 5; the top speed
 // (cm/s); the sunset (Unix seconds). As if skiing: the last run's drop, time, top speed and distance; the longest
 // run, the tallest, the time on runs and on lifts; the highest elevation and the height above the lowest.
@@ -107,6 +117,9 @@
 #define CO_OFF_COURSE 129
 #define CO_IMG_OFFSET 130
 #define CO_IMG_DATA 131
+#define CO_IMG_PALETTE 197  // the image's 16 colours, with its first piece
+#define CO_TIME_S 198  // seconds since the start, pauses left out, as the phone's screen shows them from its next tick
+#define CO_TIME_NEXT_MS 202  // ms until the phone's screen next ticks
 #define CO_MARKER_X 132
 #define CO_MARKER_Y 133
 #define CO_MARKER_DIR 134
@@ -135,21 +148,25 @@
 #define SET_STOP_HOLD_KEY 160  // with the options: ms a held Stop takes
 #define SET_BUTTONS_KEY 170    // with SET_SCREENS_FOR: the activity's buttons, a BUTTON_SLOTS layout
 #define SET_DOUBLE_MS_KEY 171  // with the options: the most ms between the presses of a double press
+#define SET_SUMMARY_KEY 199    // with SET_SCREENS_FOR: the activity's summary after Stop, a Stat a byte
 #define RUN_KEY 1
 #define SETTINGS_KEY 10  // 2-9 held earlier layouts
 // Each kept as its length at the first key, then PERSIST_DATA_MAX_LENGTH pieces from the next.
 #define ACT_KEY 50        // the activity records; 20-49 held earlier layouts
 #define SHOWN_KEY 60      // SET_SHOWN as last received
 #define QUEUE_KEY 200     // runs the phone missed some of, each a uint16 length then the record, until sent
+#define READY_KEY 90      // the workout timer of a run set up on the phone (ReadySave), until it starts or is called off
+#define PHONE_RECORDING_KEY 91  // s_phone_recording, while set
 // During a run the phone sends totals every 5 s; this long without them, it has missed some.
 #define PHONE_MISSED_S 15
+// Laps and bookmarks kept for a phone that didn't hear them, at most.
+#define MAX_PRESSES 32
 // Bytes of a workout in each message, leaving room in the outbox for the keys and offset.
 #define WORKOUT_PIECE 900
 #define OUTBOX_BYTES 1024
 // The largest message is a 4000-byte piece of the map with its marker (4052 bytes). The most the watch allows
 // (8200) takes heap the map and screens need: with it, opening the inbox fails once the app grows.
 #define INBOX_BYTES 4400
-#define SUMMARY_ROW_H 36
 
 typedef enum {
   STAT_NONE,
@@ -212,6 +229,8 @@ typedef enum {
   STAT_ABOVE_BASE,
   STAT_ROUND,  // the workout timer's
   STAT_WORK,
+  STAT_ROUND_TIME,
+  STAT_ELAPSED_ALL,  // since the start, pauses included
   STAT_COUNT,
 } Stat;
 
@@ -248,6 +267,25 @@ typedef enum {
   TIMER_NONE,  // no timer runs
 } TimerPhase;
 
+// The phone's TimerMode, in its order.
+typedef enum {
+  MODE_COUNTER,    // Lap ends each round, optionally within a cap
+  MODE_COUNTDOWN,  // Lap ends each of a set number of rounds; the last stops the workout
+  MODE_INTERVALS,  // rounds of fixed work then rest
+  MODE_WINDOW,     // rounds of a fixed time; Lap marks the work done
+} TimerMode;
+
+// A workout timer, as the phone last sent it, to run on here while the phone can't be reached: how it's set, and
+// where it stands in the run's seconds (s.elapsed_s), as WorkoutClock.kt's TimerProgress has it.
+typedef struct {
+  uint8_t mode;
+  int32_t work_s, rest_s, cap_s;  // cap 0 for none
+  int32_t done;          // rounds finished
+  int32_t done_work_s;   // their work
+  int32_t round_start;   // when the round under way started
+  int32_t work_done;     // when Lap marked a window's work done, -1 before
+} WorkoutTimer;
+
 typedef enum {
   KIND_GPS,      // the companion records a track
   KIND_WORKOUT,  // heart rate and time; the phone records heart rate at the start location
@@ -267,17 +305,22 @@ typedef enum {
   SCREEN_HR,     // heart rate on a zone arc, with a row of two stats above (slots 0-1) and below (2-3), each optional
 } ScreenType;
 
+// When a screen shows, by whether a route is being followed.
+typedef enum { SHOW_ALWAYS, SHOW_WITH_ROUTE, SHOW_WITHOUT_ROUTE } Show;
+
 // One screen Up/Down steps to.
 typedef struct {
   uint8_t type;
   uint8_t slots[STAT_SLOTS];
+  uint8_t show;
 } Screen;
 
 // An activity defined on the phone, pointing into its record: the name, NUL-terminated and in
-// upper case, then its kind. The config page sends the picked one's screens on each pick.
+// upper case, then its kind and color. The config page sends the picked one's screens on each pick.
 typedef struct {
   const char *name;
   uint8_t kind;
+  GColor color;
 } Activity;
 
 typedef struct {
@@ -337,12 +380,15 @@ static const uint8_t DEFAULT_BUTTONS[3][BUTTON_SLOTS] = {
 };
 static uint8_t s_buttons[BUTTON_SLOTS];  // the config page's, for the activity at s_buttons_mode
 static int s_buttons_mode = -1;
+#define SUMMARY_MAX 24
+static uint8_t s_summary[SUMMARY_MAX];  // the config page's, with s_buttons
+static int s_summary_count;
 // The activity whose screens the config page sent and the watch refused: not asked for again until it changes.
 static int s_refused_mode = -1;
 static Action action_of(ButtonId button, int gesture);
 
 // Until the phone sends its activities, a plain run.
-static const uint8_t DEFAULT_ACTS[] = {'R', 'U', 'N', 0, KIND_GPS};
+static const uint8_t DEFAULT_ACTS[] = {'R', 'U', 'N', 0, KIND_GPS, 'R', 'U', 'N', 0, 0};
 static uint8_t *s_act_data;  // the records s_acts points into
 static size_t s_act_len;
 static Activity *s_acts;
@@ -360,12 +406,19 @@ static int parse_activities(const uint8_t *data, size_t len, Activity *into) {
   size_t i = 0;
   while (i < len) {
     const uint8_t *nul = memchr(data + i, 0, len - i);
-    if (!nul || (size_t)(nul - data) + 2 > len) return 0;
+    if (!nul || (size_t)(nul - data) + 3 > len) return 0;
     const char *name = (const char *)data + i;
     i = nul - data + 1;
     uint8_t kind = data[i++];
     if (kind > KIND_SKI) return 0;
-    if (into) into[count] = (Activity){name, kind};
+    GColor color = (GColor){.argb = data[i++]};
+    // Then the base and what it was copied from, both for the config page.
+    for (int skip = 0; skip < 2; skip++) {
+      const uint8_t *end = i < len ? memchr(data + i, 0, len - i) : NULL;
+      if (!end) return 0;
+      i = end - data + 1;
+    }
+    if (into) into[count] = (Activity){name, kind, color};
     count++;
   }
   return count;
@@ -410,6 +463,7 @@ static bool set_screens(int mode, const uint8_t *data, size_t len) {
   for (int j = 0; j < count; j++) {
     // A workout has no track to map.
     if (screens[j].type > SCREEN_HR || (screens[j].type == SCREEN_MAP && s_acts[mode].kind == KIND_WORKOUT)) return false;
+    if (screens[j].show > SHOW_WITHOUT_ROUTE) return false;
     for (int k = 0; k < STAT_SLOTS; k++) {
       if (screens[j].slots[k] >= STAT_COUNT) return false;
     }
@@ -537,9 +591,10 @@ static struct {
   uint32_t hr_sum;
   uint32_t hr_count;
   int32_t lap;          // 0 until the phone's first totals
-  int32_t lap_s;        // seconds into the lap at lap_s_at
-  time_t lap_s_at;
+  int32_t lap_from_s;  // s.elapsed_s when the lap under way began
   time_t lap_pressed;   // when Lap was last pressed here, which already buzzed
+  time_t bookmark_pressed;
+  time_t pause_pressed;  // when the run was last paused or resumed here
   int32_t lap_start_m;
   int32_t lap_start_moving_s;
   int32_t last_lap_s;   // 0 or less until a lap has ended
@@ -552,7 +607,8 @@ static struct {
   int32_t timer_left_s;
   int32_t timer_round_s;
   int32_t timer_work_s;
-  time_t timer_at;
+  int32_t timer_at;  // elapsed_s then
+  WorkoutTimer timer;
   bool has_zones;
   int32_t zone_now_s;
   int32_t zone_up_s[4];  // zones 2+, 3+, 4+ and 5
@@ -577,12 +633,12 @@ static struct {
   bool summary;      // run stopped, showing its stats until Back quits
   bool confirm_stop; // asking whether to stop on the watch alone, the phone being out of reach
   bool picking;      // the activity list shown when the app opens
+  bool ready;        // set up on the phone, waiting for Start
   uint8_t pick;      // highlighted Mode in that list
-  int summary_top;   // first row shown
+  int summary_top;   // first of the grid's stats shown, after the big one
   int screen;  // index into the activity's screens
   time_t workout_start;  // when the run in progress started, for its heart rate samples
   bool phone_missed;     // the phone missed some of it, so its samples are kept to send
-  bool phone_recording;  // stopped while the phone was away, which goes on recording until it hears
   int zoom;
   bool has_marker;
   GPoint marker;
@@ -591,6 +647,28 @@ static struct {
 
 static const Screen *screen(void) {
   return &s_screens[s.screen];
+}
+
+// Whether screen [i] shows now, with or without a route.
+static bool screen_shown(int i) {
+  int show = s_screens[i].show;
+  return show == SHOW_ALWAYS || (show == SHOW_WITH_ROUTE) == s.has_course;
+}
+
+// The screen [step] shown screens on from [from] (wrapping round), or the first shown with [step] 0 from -1.
+static int shown_screen(int from, int step) {
+  int i = from;
+  for (int n = 0; n < s_screen_count; n++) {
+    i = (i + (step < 0 ? s_screen_count - 1 : 1)) % s_screen_count;
+    if (screen_shown(i)) return i;
+  }
+  return 0;  // the config page keeps a screen shown with a route and one without
+}
+
+static int shown_count(void) {
+  int count = 0;
+  for (int i = 0; i < s_screen_count; i++) count += screen_shown(i);
+  return count;
 }
 
 // What survives the app closing mid-run; reopening the app resumes it.
@@ -609,7 +687,14 @@ typedef struct {
   bool phone_missed;
   bool samples_lost;  // the workout's samples didn't fit in storage when the app closed
   bool worker;        // the background worker took over the workout's samples
+  uint8_t press_count;  // the presses kept for the phone (see s_press_kind)
+  uint8_t press_kind[MAX_PRESSES];
+  uint32_t press_at[MAX_PRESSES];
+  uint8_t timer_phase;  // TIMER_NONE without a timer
+  int32_t timer_rounds;
+  WorkoutTimer timer;
 } RunSave;
+_Static_assert(sizeof(RunSave) <= PERSIST_DATA_MAX_LENGTH, "RunSave is kept under one key");
 
 static bool s_companion_seen;
 static bool s_strap_hr;  // strap readings are fresh, so the wrist sensor runs at its normal rate
@@ -623,6 +708,9 @@ static AppTimer *s_notice_timer;  // s_notice shows while this runs, after a ref
 static const char *s_notice;
 static AppTimer *s_note_timer;  // a bookmark, lap or stop note shows while this runs
 static const char *s_note;
+static char s_lap_note[32];  // a note naming the lap just finished
+static char s_lap_time[16];  // with that note, the finished lap's time; empty with any other
+static char s_lap_pace[16];  // and its pace, empty without GPS
 static ButtonId s_stop_button = NUM_BUTTONS;  // pressed again while the stop note shows, stops
 static ButtonId s_hold_fired = NUM_BUTTONS;   // a hold that acted; its release isn't also a press
 static bool s_light;  // the backlight kept on
@@ -644,10 +732,11 @@ static AppTimer *s_hold_timer;
 
 static Window *s_window;
 static Layer *s_layer;
-// The phone streams a new map into the back buffer while the front one is shown.
-static GBitmap *s_front;
-static GBitmap *s_back;
+// The map, in 16 colours to spare the heap; the phone streams each new one over the last.
+static GBitmap *s_map;
+static GColor s_palette[16];
 static bool s_has_image;
+static int s_map_rows = MAP_H;  // rows of it in the palette in use; a new palette greys out the old image below them
 static GPath *s_arrow;
 static GPath *s_play;
 static const GPathInfo ARROW_INFO = {3, (GPoint[]){{0, -15}, {6, -5}, {-6, -5}}};
@@ -726,15 +815,35 @@ static bool lapped(void) {
   return s.has_course && s.route_laps != 1;
 }
 
-// The workout timer from a totals message; a new round or phase buzzes: long for work, twice for rest, thrice at the end.
+static void show_timer(uint8_t phase, int32_t round, int32_t left_s, int32_t round_s, int32_t work_s);
+static bool lap_ends_round(void);
+
+// The workout timer from a totals message: its state, and where it stands to run it on from.
 static void receive_timer(DictionaryIterator *iter) {
   Tuple *round = dict_find(iter, CO_TIMER_ROUND);
   if (!round) {
     s.timer_phase = TIMER_NONE;
     return;
   }
-  uint8_t phase = dict_find(iter, CO_TIMER_PHASE)->value->uint8;
-  bool changed = s.timer_phase != TIMER_NONE && (phase != s.timer_phase || round->value->uint16 != s.timer_round);
+  s.timer_rounds = dict_find(iter, CO_TIMER_ROUNDS)->value->uint16;
+  show_timer(dict_find(iter, CO_TIMER_PHASE)->value->uint8, round->value->uint16, dict_find(iter, CO_TIMER_LEFT_S)->value->int32,
+             dict_find(iter, CO_TIMER_ROUND_S)->value->uint32, dict_find(iter, CO_TIMER_WORK_S)->value->uint32);
+  // Where the phone's timer stands, in the watch's seconds, to go on from while apart.
+  WorkoutTimer *t = &s.timer;
+  t->mode = dict_find(iter, CO_TIMER_MODE)->value->uint8;
+  t->work_s = dict_find(iter, CO_TIMER_SET_WORK_S)->value->uint32;
+  t->rest_s = dict_find(iter, CO_TIMER_SET_REST_S)->value->uint32;
+  t->cap_s = dict_find(iter, CO_TIMER_CAP_S)->value->uint32;
+  t->done_work_s = dict_find(iter, CO_TIMER_DONE_WORK_S)->value->uint32;
+  t->done = s.timer_phase == TIMER_DONE && !lap_ends_round() ? s.timer_rounds : s.timer_round - 1;
+  t->round_start = s.elapsed_s - s.timer_round_s;
+  t->work_done = t->mode == MODE_WINDOW && s.timer_phase == TIMER_REST ? t->round_start + s.timer_work_s - t->done_work_s : -1;
+}
+
+// The timer's state, from the phone or worked out here; a new round or phase buzzes: long for work, twice for rest,
+// thrice at the end.
+static void show_timer(uint8_t phase, int32_t round, int32_t left_s, int32_t round_s, int32_t work_s) {
+  bool changed = s.timer_phase != TIMER_NONE && (phase != s.timer_phase || round != s.timer_round);
   if (changed && phase == TIMER_WORK) vibes_long_pulse();
   if (changed && phase == TIMER_REST) vibes_double_pulse();
   if (changed && phase == TIMER_DONE) {
@@ -742,12 +851,71 @@ static void receive_timer(DictionaryIterator *iter) {
     vibes_enqueue_custom_pattern((VibePattern){.durations = THRICE, .num_segments = ARRAY_LENGTH(THRICE)});
   }
   s.timer_phase = phase;
-  s.timer_round = round->value->uint16;
-  s.timer_rounds = dict_find(iter, CO_TIMER_ROUNDS)->value->uint16;
-  s.timer_left_s = dict_find(iter, CO_TIMER_LEFT_S)->value->int32;
-  s.timer_round_s = dict_find(iter, CO_TIMER_ROUND_S)->value->uint32;
-  s.timer_work_s = dict_find(iter, CO_TIMER_WORK_S)->value->uint32;
-  s.timer_at = time(NULL);
+  s.timer_round = round;
+  s.timer_left_s = left_s;
+  s.timer_round_s = round_s;
+  s.timer_work_s = work_s;
+  s.timer_at = s.elapsed_s;
+}
+
+static bool lap_ends_round(void) {
+  return s.timer.mode == MODE_COUNTER || s.timer.mode == MODE_COUNTDOWN;
+}
+
+static int32_t round_len(int32_t i) {
+  return s.timer.work_s + (s.timer.mode == MODE_INTERVALS && i != s.timer_rounds - 1 ? s.timer.rest_s : 0);
+}
+
+// The timer at [active] seconds into the run, as WorkoutClock.kt's advance has it: the rounds that ran out are
+// finished, and its state shown.
+static void timer_advance(int32_t active) {
+  WorkoutTimer *t = &s.timer;
+  if (lap_ends_round()) {
+    int32_t left = t->cap_s ? (t->cap_s > active ? t->cap_s - active : 0) : -1;
+    bool done = left == 0 || (t->mode == MODE_COUNTDOWN && t->done == s.timer_rounds);
+    show_timer(done ? TIMER_DONE : TIMER_WORK, t->done + 1, left, active - t->round_start, t->done_work_s + active - t->round_start);
+    return;
+  }
+  while (t->done < s.timer_rounds && active >= t->round_start + round_len(t->done)) {
+    int32_t end = t->round_start + round_len(t->done);
+    t->done_work_s += t->mode == MODE_WINDOW ? (t->work_done >= 0 ? t->work_done : end) - t->round_start : t->work_s;
+    t->done++;
+    t->round_start = end;
+    t->work_done = -1;
+  }
+  if (t->done == s.timer_rounds) {
+    show_timer(TIMER_DONE, s.timer_rounds, -1, 0, t->done_work_s);
+    return;
+  }
+  int32_t in_round = active - t->round_start;
+  int32_t left = t->round_start + round_len(t->done) - active;
+  if (t->mode == MODE_WINDOW) {
+    int32_t worked = (t->work_done >= 0 ? t->work_done : active) - t->round_start;
+    show_timer(t->work_done < 0 ? TIMER_WORK : TIMER_REST, t->done + 1, left, in_round, t->done_work_s + worked);
+    return;
+  }
+  bool working = in_round < t->work_s;
+  show_timer(working ? TIMER_WORK : TIMER_REST, t->done + 1, working ? t->work_s - in_round : left, in_round,
+             t->done_work_s + (working ? in_round : t->work_s));
+}
+
+// Lap pressed [active] seconds into the run, as WorkoutClock.kt's press has it: a counter's or countdown's round
+// ends, a window's work is done; false when it means nothing then.
+static bool timer_press(int32_t active) {
+  timer_advance(active);
+  if (s.timer_phase != TIMER_WORK) return false;
+  WorkoutTimer *t = &s.timer;
+  if (lap_ends_round()) {
+    t->done_work_s += active - t->round_start;
+    t->done++;
+    t->round_start = active;
+  } else if (t->mode == MODE_WINDOW) {
+    t->work_done = active;
+  } else {
+    return false;
+  }
+  timer_advance(active);
+  return true;
 }
 
 // The rest of a totals message: the zone times, top speed, sunset and the ski day's figures. Each left out is unknown.
@@ -800,13 +968,20 @@ static bool paused(void) {
   return s.started && !s.running;
 }
 
-// Seconds since the phone last sent the timer, counted on between its messages, which come every few seconds and at
-// each change of phase.
+// The run's seconds since the phone last sent the timer, counted on between its messages, which come every few
+// seconds and at each change of phase.
 static int32_t timer_since(void) {
-  return s.timer_phase != TIMER_NONE && !paused() ? time(NULL) - s.timer_at : 0;
+  return s.timer_phase != TIMER_NONE ? s.elapsed_s - s.timer_at : 0;
+}
+
+// A round's stats only show in a workout with a timer, which is what has rounds; elsewhere their slot stays empty.
+static Stat shown(Stat stat) {
+  bool round = stat == STAT_ROUND || stat == STAT_ROUND_TIME || stat == STAT_WORK;
+  return round && s.timer_phase == TIMER_NONE ? STAT_NONE : stat;
 }
 
 static void format_stat(Stat stat, const char **label, char *value, size_t n) {
+  stat = shown(stat);
   switch (stat) {
     case STAT_NONE:
       *label = "";
@@ -819,6 +994,11 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
     case STAT_ELAPSED:
       *label = "TIME";
       format_duration(value, n, s.elapsed_s);
+      return;
+    case STAT_ELAPSED_ALL:
+      *label = "ELAPSED";
+      if (!s.started) snprintf(value, n, "--");
+      else format_duration(value, n, time(NULL) - s.workout_start);
       return;
     case STAT_MOVING:
       *label = "MOVING";
@@ -893,7 +1073,7 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
     case STAT_LAP_TIME:
       *label = "LAP";
       if (s.lap == 0) snprintf(value, n, "--");
-      else format_duration(value, n, s.lap_s + (time(NULL) - s.lap_s_at));
+      else format_duration(value, n, s.elapsed_s - s.lap_from_s);
       return;
     case STAT_LAP_PACE:
       *label = s_settings.miles ? "LAP /MI" : "LAP /KM";
@@ -1017,20 +1197,22 @@ static void format_stat(Stat stat, const char **label, char *value, size_t n) {
       return;
     case STAT_ROUND:
       *label = "ROUND";
-      // Without a timer, each lap is a round.
-      if (s.timer_phase == TIMER_NONE) {
-        format_int(value, n, s.lap, s.lap > 0);
-      } else if (s.timer_rounds && s.timer_left_s < 0) {
-        // Only a countdown has a number of rounds with nothing timing them.
-        *label = "ROUNDS LEFT";
-        snprintf(value, n, "%ld", (long)(s.timer_rounds - s.timer_round + 1));
-      } else if (s.timer_rounds) snprintf(value, n, "%ld/%ld", (long)s.timer_round, (long)s.timer_rounds);
+      if (s.timer_rounds) snprintf(value, n, "%ld/%ld", (long)s.timer_round, (long)s.timer_rounds);
       else snprintf(value, n, "%ld", (long)s.timer_round);
       return;
+    // The time left in the phase, counting down, when something ends it; else the round's time, counting up.
+    case STAT_ROUND_TIME: {
+      int32_t since = timer_since();
+      bool ends = s.timer_left_s >= 0 && s.timer_phase != TIMER_DONE;
+      *label = !ends ? "ROUND TIME" : s.timer_phase == TIMER_REST ? "REST LEFT" : "WORK LEFT";
+      if (s.timer_phase == TIMER_DONE) snprintf(value, n, "--");
+      else if (ends) format_duration(value, n, s.timer_left_s > since ? s.timer_left_s - since : 0);
+      else format_duration(value, n, s.timer_round_s + since);
+      return;
+    }
     case STAT_WORK:
       *label = "WORK";
-      if (s.timer_phase == TIMER_NONE) snprintf(value, n, "--");
-      else format_duration(value, n, s.timer_work_s + (s.timer_phase == TIMER_WORK ? timer_since() : 0));
+      format_duration(value, n, s.timer_work_s + (s.timer_phase == TIMER_WORK ? timer_since() : 0));
       return;
     case STAT_CADENCE:
       *label = "CADENCE";
@@ -1113,55 +1295,98 @@ static void lighten(GContext *ctx, GRect r) {
   graphics_release_frame_buffer(ctx, fb);
 }
 
-// Black text on a lightened patch the size of the text.
-static void draw_text_lightened(GContext *ctx, const char *text, GFont font, GRect rect, GTextAlignment align) {
-  if (!text[0]) return;
-  GSize size = graphics_text_layout_get_content_size(text, font, rect, GTextOverflowModeTrailingEllipsis, align);
-  int x = align == GTextAlignmentLeft ? rect.origin.x
-        : align == GTextAlignmentRight ? rect.origin.x + rect.size.w - size.w
-        : rect.origin.x + (rect.size.w - size.w) / 2;
-  lighten(ctx, GRect(x - 2, rect.origin.y, size.w + 4, size.h + 2));
+static bool showing_map(void);
+
+// Black text, outlined in white over the map so it reads on any colour while the map shows between letters.
+static void draw_text_outlined(GContext *ctx, const char *text, GFont font, GRect rect, GTextAlignment align) {
+  if (showing_map()) {
+    graphics_context_set_text_color(ctx, GColorWhite);
+    for (int dx = -2; dx <= 2; dx += 2) {
+      for (int dy = -2; dy <= 2; dy += 2) {
+        graphics_draw_text(ctx, text, font, GRect(rect.origin.x + dx, rect.origin.y + dy, rect.size.w, rect.size.h),
+                           GTextOverflowModeTrailingEllipsis, align, NULL);
+      }
+    }
+  }
   graphics_context_set_text_color(ctx, GColorBlack);
   graphics_draw_text(ctx, text, font, rect, GTextOverflowModeTrailingEllipsis, align, NULL);
 }
 
-// A red heart with lobes of radius r, and to its right where the reading comes from: a
-// Bluetooth rune for the strap, a watch for the wrist sensor.
-static void draw_heart(GContext *ctx, GPoint c, int r) {
-  graphics_context_set_fill_color(ctx, GColorRed);
+// A heart in [color] with lobes of radius r.
+static void fill_heart(GContext *ctx, GPoint c, int r, GColor color) {
+  graphics_context_set_fill_color(ctx, color);
   graphics_fill_circle(ctx, GPoint(c.x - r + 1, c.y - r / 2), r);
   graphics_fill_circle(ctx, GPoint(c.x + r - 1, c.y - r / 2), r);
   GPoint point[] = {{-2 * r + 1, -1}, {2 * r - 1, -1}, {0, 2 * r - 1}};
   GPath path = {.num_points = 3, .points = point, .offset = c};
   gpath_draw_filled(ctx, &path);
+}
 
-  int x = c.x + 3 * r + 2;
+// A red heart with lobes of radius r, and centred on [icon] where the reading comes from: a
+// Bluetooth rune for the strap, a watch for the wrist sensor.
+static void draw_heart(GContext *ctx, GPoint c, int r, GPoint icon) {
+  fill_heart(ctx, c, r, GColorRed);
+
+  int x = icon.x;
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_context_set_stroke_color(ctx, GColorBlack);
   if (s_strap_hr) {
     int h = r + 3;
     int a = r / 2 + 2;
     graphics_context_set_stroke_width(ctx, r / 3);
-    graphics_draw_line(ctx, GPoint(x, c.y - h), GPoint(x, c.y + h));
-    graphics_draw_line(ctx, GPoint(x, c.y - h), GPoint(x + a, c.y - h / 2));
-    graphics_draw_line(ctx, GPoint(x + a, c.y - h / 2), GPoint(x - a, c.y + h / 2));
-    graphics_draw_line(ctx, GPoint(x, c.y + h), GPoint(x + a, c.y + h / 2));
-    graphics_draw_line(ctx, GPoint(x + a, c.y + h / 2), GPoint(x - a, c.y - h / 2));
+    graphics_draw_line(ctx, GPoint(x, icon.y - h), GPoint(x, icon.y + h));
+    graphics_draw_line(ctx, GPoint(x, icon.y - h), GPoint(x + a, icon.y - h / 2));
+    graphics_draw_line(ctx, GPoint(x + a, icon.y - h / 2), GPoint(x - a, icon.y + h / 2));
+    graphics_draw_line(ctx, GPoint(x, icon.y + h), GPoint(x + a, icon.y + h / 2));
+    graphics_draw_line(ctx, GPoint(x + a, icon.y + h / 2), GPoint(x - a, icon.y - h / 2));
     graphics_context_set_stroke_width(ctx, 1);
     return;
   }
   // The case with a light face, and a strap stub above and below.
-  GRect body = GRect(x - r, c.y - r - 1, 2 * r, 2 * r + 2);
+  GRect body = GRect(x - r, icon.y - r - 1, 2 * r, 2 * r + 2);
   graphics_fill_rect(ctx, GRect(x - r / 2, body.origin.y - r / 2 - 1, r, body.size.h + r + 2), 0, GCornerNone);
   graphics_fill_rect(ctx, body, r / 3, GCornersAll);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, grect_inset(body, GEdgeInsets(r / 3)), 0, GCornerNone);
 }
 
+// The largest number font [value] fits in [w]; words, which number fonts lack, in Gothic.
+static GFont value_font(const char *value, int w) {
+  static GFont fonts[5];
+  if (!fonts[0]) {
+    fonts[0] = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VALUE_36));
+    fonts[1] = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VALUE_30));
+    fonts[2] = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VALUE_28));
+    fonts[3] = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VALUE_24));
+    fonts[4] = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VALUE_22));
+  }
+  GFont gothic = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
+  if (value[strspn(value, "0123456789:./ -")]) return gothic;
+  for (int i = 0; i < 5; i++) {
+    if (graphics_text_layout_get_content_size(value, fonts[i], GRect(0, 0, 400, 50), GTextOverflowModeTrailingEllipsis,
+                                              GTextAlignmentLeft).w <= w) return fonts[i];
+  }
+  return gothic;
+}
+
 static void draw_stat(GContext *ctx, Stat stat, GRect box, GTextAlignment align, int label_w) {
   const char *label = "";
   char value[16];
   format_stat(stat, &label, value, sizeof(value));
+  // On a run or a lift, the cell fills with its colour so the state reads at a glance.
+  if (stat == STAT_SKI_STATE && s.ski_state) {
+    graphics_context_set_fill_color(ctx, s.ski_state == 1 ? GColorIslamicGreen : GColorCobaltBlue);
+    graphics_fill_rect(ctx, GRect(box.origin.x + 1, box.origin.y + 1, box.size.w - 1, box.size.h - 1), 0, GCornerNone);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+                       GRect(box.origin.x, box.origin.y + 4, box.size.w, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, value, fonts_get_system_font(FONT_KEY_BITHAM_30_BLACK),
+                       GRect(box.origin.x, box.origin.y + 20, box.size.w, 40), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    return;
+  }
+  GFont font = value_font(value, box.size.w - 4);
+  draw_text_outlined(ctx, value, font, GRect(box.origin.x, box.origin.y + (font == fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD) ? 20 : 16), box.size.w, 44), align);
+  // After the value, whose outline would otherwise cover the label's last row.
   int label_x = align == GTextAlignmentRight ? box.origin.x + box.size.w - label_w : box.origin.x;
   if (stat == STAT_HR) {
     // The heart stands in for the HR label and shows where the reading comes from.
@@ -1170,13 +1395,11 @@ static void draw_stat(GContext *ctx, Stat stat, GRect box, GTextAlignment align,
           : label_x + label_w / 2 - 5;
     GPoint c = GPoint(x, box.origin.y + 12);
     lighten(ctx, GRect(c.x - 7, c.y - 7, 24, 15));
-    draw_heart(ctx, c, 3);
+    draw_heart(ctx, c, 3, GPoint(c.x + 11, c.y));
   } else {
-    draw_text_lightened(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+    draw_text_outlined(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
                         GRect(label_x, box.origin.y + 4, label_w, 16), align);
   }
-  draw_text_lightened(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                      GRect(box.origin.x, box.origin.y + 20, box.size.w, 34), align);
 }
 
 // During a run the header only shows with the screen dots, or for an alert.
@@ -1215,7 +1438,7 @@ static void draw_header(GContext *ctx, GRect bounds) {
 }
 
 static void draw_box(GContext *ctx, Stat stat, GRect box, GTextAlignment align, int label_w) {
-  if (stat == STAT_NONE) return;
+  if (shown(stat) == STAT_NONE) return;
   draw_stat(ctx, stat, box, align, label_w);
 }
 
@@ -1225,13 +1448,14 @@ static bool showing_map(void) {
 
 // One dot per screen down the right edge, closer together when there are many; the current one is filled.
 static void draw_screen_dots(GContext *ctx, GRect bounds) {
-  int count = s_screen_count;
+  int count = shown_count();
   if (count < 2) return;
   int gap = (bounds.size.h - 16) / (count - 1);
   if (gap > 16) gap = 16;
   int x = bounds.size.w - 8;
   int y = bounds.size.h / 2 - (count - 1) * gap / 2;
-  for (int i = 0; i < count; i++) {
+  for (int i = 0; i < s_screen_count; i++) {
+    if (!screen_shown(i)) continue;
     GPoint c = GPoint(x, y);
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_circle(ctx, c, 6);
@@ -1246,11 +1470,10 @@ static void draw_screen_dots(GContext *ctx, GRect bounds) {
 static void draw_map(GContext *ctx, GRect bounds) {
   GPoint off = GPoint(s.shift.x + s.drag.x, s.shift.y + s.drag.y);
   if (s_has_image) {
-    if (off.x || off.y) {
-      graphics_context_set_fill_color(ctx, GColorLightGray);
-      graphics_fill_rect(ctx, bounds, 0, GCornerNone);
-    }
-    graphics_draw_bitmap_in_rect(ctx, s_front, GRect(off.x, off.y, MAP_W, MAP_H));
+    graphics_context_set_fill_color(ctx, GColorLightGray);
+    if (off.x || off.y) graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(off.x, off.y + s_map_rows, MAP_W, MAP_H - s_map_rows), 0, GCornerNone);
+    graphics_draw_bitmap_in_rect(ctx, s_map, GRect(off.x, off.y, MAP_W, s_map_rows));
   } else {
     graphics_context_set_fill_color(ctx, GColorLightGray);
     graphics_fill_rect(ctx, bounds, 0, GCornerNone);
@@ -1295,7 +1518,7 @@ static void draw_map(GContext *ctx, GRect bounds) {
       const char *label = "";
       char value[16];
       format_stat(centre, &label, value, sizeof(value));
-      draw_text_lightened(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+      draw_text_outlined(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                           GRect(w / 2 - CENTRE_W / 2, top, CENTRE_W, 22), GTextAlignmentCenter);
     }
   }
@@ -1364,24 +1587,29 @@ static void draw_hr(GContext *ctx, GRect bounds, const uint8_t *slots) {
       graphics_fill_circle(ctx, GPoint(w / 2 - 34, HEADER_H / 2 + 1), 4);
     }
   }
-  bool top_row = slots[0] != STAT_NONE || slots[1] != STAT_NONE;
-  bool bottom_row = slots[2] != STAT_NONE || slots[3] != STAT_NONE;
+  bool top_row = shown(slots[0]) != STAT_NONE || shown(slots[1]) != STAT_NONE;
+  bool bottom_row = shown(slots[2]) != STAT_NONE || shown(slots[3]) != STAT_NONE;
   int top = HEADER_H + (top_row ? ROW_H : 0);
   int bottom = bounds.size.h - (bottom_row ? ROW_H : 0);
   graphics_context_set_stroke_color(ctx, GColorLightGray);
   for (int row = 0; row < 2; row++) {
     if (!(row ? bottom_row : top_row)) continue;
     int y = row ? bottom : HEADER_H;
-    graphics_draw_line(ctx, GPoint(w / 2, y + 4), GPoint(w / 2, y + ROW_H - 4));
+    // A stat alone in its row is centred across it.
+    bool both = shown(slots[row * 2]) != STAT_NONE && shown(slots[row * 2 + 1]) != STAT_NONE;
+    if (both) graphics_draw_line(ctx, GPoint(w / 2, y + 4), GPoint(w / 2, y + ROW_H - 4));
     for (int i = 0; i < 2; i++) {
+      Stat stat = shown(slots[row * 2 + i]);
+      if (stat == STAT_NONE) continue;
       const char *label;
       char value[16];
-      format_stat(slots[row * 2 + i], &label, value, sizeof(value));
+      format_stat(stat, &label, value, sizeof(value));
+      GRect box = both ? GRect(i * w / 2, y, w / 2, ROW_H) : GRect(0, y, w, ROW_H);
       graphics_context_set_text_color(ctx, GColorRed);
-      graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GRect(i * w / 2, y, w / 2, 16),
+      graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), GRect(box.origin.x, y, box.size.w, 16),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
       graphics_context_set_text_color(ctx, GColorBlack);
-      graphics_draw_text(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), GRect(i * w / 2, y + 12, w / 2, 34),
+      graphics_draw_text(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), GRect(box.origin.x, y + 12, box.size.w, 34),
                          GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
     }
   }
@@ -1424,35 +1652,28 @@ static void draw_hr(GContext *ctx, GRect bounds, const uint8_t *slots) {
   }
 
   // Placed from the centre in parts of the radius, as when full size.
-  char text[16];
+  char text[24];
   if (has_hr) {
     snprintf(text, sizeof(text), "ZONE %d", zone);
     graphics_context_set_text_color(ctx, ZONE_COLORS[zone - 1]);
     graphics_draw_text(ctx, text, fonts_get_system_font(small ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD),
                        GRect(0, c.y - radius * 56 / 80, w, 22), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
-  draw_heart(ctx, GPoint(c.x - radius * 58 / 80, c.y - radius * 12 / 80), small ? 4 : 6);
+  // Larger than any system font, it fills the arc's middle below the zone, where three digits just fit; the heart and
+  // the source's icon sit side by side below it.
   graphics_context_set_text_color(ctx, GColorBlack);
   format_int(text, sizeof(text), s.hr, has_hr);
-  const char *hr_font = !has_hr ? FONT_KEY_GOTHIC_28_BOLD : small ? FONT_KEY_LECO_32_BOLD_NUMBERS : FONT_KEY_LECO_42_NUMBERS;
-  graphics_draw_text(ctx, text, fonts_get_system_font(hr_font),
-                     GRect(c.x - 32, c.y - radius * (has_hr ? 36 : 28) / 80, 76, 48),
+  static GFont big, smaller;
+  if (!big) {
+    big = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_HR_72));
+    smaller = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_HR_54));
+  }
+  GFont hr_font = !has_hr ? fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD) : small ? smaller : big;
+  graphics_draw_text(ctx, text, hr_font, GRect(c.x - radius, c.y - radius * (!has_hr ? 24 : 46) / 80, 2 * radius, 90),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  // A timer's phase and the time left in it (or into the round, when nothing ends it) take the time's place.
-  bool timer = s.timer_phase != TIMER_NONE;
-  int32_t since = timer_since();
-  static const char *const PHASES[] = {"WORK", "REST", "DONE"};
-  if (timer) graphics_context_set_text_color(ctx, s.timer_phase == TIMER_REST ? GColorBlue : GColorIslamicGreen);
-  graphics_draw_text(ctx, timer ? PHASES[s.timer_phase] : "HEART RATE", fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-                     GRect(0, c.y + radius * 12 / 80, w, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  graphics_context_set_text_color(ctx, GColorBlack);
-  int32_t shown = !timer ? s.elapsed_s
-                : s.timer_phase == TIMER_DONE ? s.timer_work_s
-                : s.timer_left_s >= 0 ? (s.timer_left_s > since ? s.timer_left_s - since : 0)
-                : s.timer_round_s + since;
-  format_duration(text, sizeof(text), shown);
-  graphics_draw_text(ctx, text, fonts_get_system_font(small ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_28_BOLD),
-                     GRect(0, c.y + radius * 26 / 80, w, 34), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  int heart_r = small ? 4 : 6;
+  int icons_y = c.y + radius * 52 / 80;
+  draw_heart(ctx, GPoint(c.x - 2 * heart_r - 2, icons_y), heart_r, GPoint(c.x + 2 * heart_r + 2, icons_y));
 }
 
 // Room is left below the text for a QR code to the repo.
@@ -1484,8 +1705,27 @@ static void draw_install_notice(GContext *ctx, GRect bounds) {
   else if (s_update) draw_phone_notice(ctx, bounds, "Update needed", s_update);
 }
 
-// A moment after a bookmark or lap during a run: whether it went to the phone.
+// A moment after a bookmark or lap during a run: whether it went to the phone. A finished lap's note is a card
+// with its time large and its pace.
 static void draw_note(GContext *ctx, GRect bounds) {
+  if (s_lap_time[0]) {
+    static GFont big;
+    if (!big) big = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_VALUE_36));
+    int h = s_lap_pace[0] ? 118 : 88;
+    GRect card = GRect(10, bounds.size.h / 2 - h / 2, bounds.size.w - 20, h);
+    graphics_context_set_fill_color(ctx, GColorBlack);
+    graphics_fill_rect(ctx, card, 8, GCornersAll);
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, s_note, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(card.origin.x, card.origin.y + 4, card.size.w, 22),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, s_lap_time, big, GRect(card.origin.x, card.origin.y + 22, card.size.w, 44),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    graphics_draw_text(ctx, s_lap_pace, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(card.origin.x, card.origin.y + 76, card.size.w, 30),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+    return;
+  }
   GRect box = GRect(20, bounds.size.h / 2 - 18, bounds.size.w - 40, 36);
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, box, 6, GCornersAll);
@@ -1495,14 +1735,14 @@ static void draw_note(GContext *ctx, GRect bounds) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
-// Shown beside the Select button until the run starts: hold starts.
+// Shown beside the Select button until the run starts: holding it starts.
 static void draw_start_hint(GContext *ctx, GRect bounds) {
-  GRect tab = GRect(bounds.size.w - 70, bounds.size.h / 2 - 16, 70, 32);
+  GRect tab = GRect(bounds.size.w - 80, bounds.size.h / 2 - 16, 80, 32);
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, tab, 6, GCornersLeft);
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, "HOLD", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(tab.origin.x + 6, tab.origin.y + 4, 44, 22),
+  graphics_draw_text(ctx, "START", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(tab.origin.x + 6, tab.origin.y + 4, 54, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   graphics_context_set_fill_color(ctx, GColorWhite);
   gpath_move_to(s_play, GPoint(bounds.size.w - 14, bounds.size.h / 2));
@@ -1535,8 +1775,11 @@ static void draw_paused(GContext *ctx, GRect bounds) {
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, GRect(w, 0, ACTION_BAR_W, bounds.size.h), 0, GCornerNone);
+  // A yellow banner, so paused reads apart from running at a glance.
+  graphics_context_set_fill_color(ctx, GColorChromeYellow);
+  graphics_fill_rect(ctx, GRect(0, 0, w, 36), 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, "Paused", fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), GRect(0, 0, w, 34),
+  graphics_draw_text(ctx, "PAUSED", fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), GRect(0, 0, w, 36),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   const ButtonId rows[] = {BUTTON_ID_UP, BUTTON_ID_SELECT, BUTTON_ID_DOWN};
   for (int i = 0; i < 3; i++) {
@@ -1556,37 +1799,48 @@ static void draw_paused(GContext *ctx, GRect bounds) {
     graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(0, y - 12, w - 6, 22),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
   }
-  char elapsed[12];
+  // The totals so far, big, in the gaps between the buttons' rows: the time, and the distance where there is one.
+  char elapsed[12], dist[12];
+  const char *label;
   format_duration(elapsed, sizeof(elapsed), s.elapsed_s);
-  graphics_draw_text(ctx, elapsed, fonts_get_system_font(FONT_KEY_GOTHIC_24), GRect(0, bounds.size.h - 34, w, 28),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  format_stat(STAT_DIST, &label, dist, sizeof(dist));
+  const char *names[] = {"TIME", s_settings.miles ? "MI" : "KM"};
+  const char *values[] = {elapsed, dist};
+  GFont small = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
+  for (int i = 0; i < (workout() ? 1 : 2); i++) {
+    int c = bounds.size.h * (2 * i + 3) / 8;
+    graphics_draw_text(ctx, names[i], small, GRect(4, c - 9, 40, 16), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    graphics_draw_text(ctx, values[i], value_font(values[i], w - 50), GRect(40, c - 20, w - 46, 40),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  }
 }
 
 // Stopping while the phone can't hear: Up resumes, Down stops the watch alone.
 static void draw_confirm_stop(GContext *ctx, GRect bounds) {
-  int w = bounds.size.w - ACTION_BAR_W;
-  int up_y = bounds.size.h / 4;
-  int down_y = bounds.size.h * 3 / 4;
+  // Resume green over Stop red, each beside its button, with why between them.
+  int w = bounds.size.w, h = bounds.size.h, band = 72, half = (h - band) / 2;
+  GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_rect(ctx, GRect(w, 0, ACTION_BAR_W, bounds.size.h), 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  gpath_move_to(s_play, GPoint(w + ACTION_BAR_W / 2, up_y));
-  gpath_draw_filled(ctx, s_play);
-  graphics_fill_rect(ctx, GRect(w + 8, down_y - 7, 14, 14), 0, GCornerNone);
-  graphics_context_set_text_color(ctx, GColorBlack);
-  GFont label = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  graphics_context_set_fill_color(ctx, GColorIslamicGreen);
+  graphics_fill_rect(ctx, GRect(0, 0, w, half), 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, GColorRed);
+  graphics_fill_rect(ctx, GRect(0, half + band, w, h - half - band), 0, GCornerNone);
+  graphics_context_set_text_color(ctx, GColorWhite);
   // From the paused screen, Up goes back to it, still paused.
-  graphics_draw_text(ctx, paused() ? "Back" : "Resume", label, GRect(0, up_y - 12, w - 6, 22),
+  graphics_draw_text(ctx, paused() ? "BACK" : "RESUME", big, GRect(0, half / 2 - 20, w - 30, 34),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-  graphics_draw_text(ctx, "Phone unreachable", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(6, up_y + 14, w - 12, 30), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, "The watch stops now. The phone keeps recording, and stops at this time when they reconnect.",
-                     fonts_get_system_font(FONT_KEY_GOTHIC_18), GRect(6, up_y + 44, w - 12, down_y - up_y - 56),
-                     GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
-  graphics_draw_text(ctx, "Stop", label, GRect(0, down_y - 12, w - 6, 22),
+  graphics_draw_text(ctx, "STOP", big, GRect(0, half + band + half / 2 - 20, w - 30, 34),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  gpath_move_to(s_play, GPoint(w - 14, half / 2));
+  gpath_draw_filled(ctx, s_play);
+  graphics_fill_rect(ctx, GRect(w - 22, half + band + half / 2 - 6, 12, 12), 0, GCornerNone);
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, "No phone", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(6, half + 2, w - 12, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, "The phone stops at this time when they reconnect", fonts_get_system_font(FONT_KEY_GOTHIC_18),
+                     GRect(6, half + 24, w - 12, band - 24), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
 }
 
 // Shown over any run screen for a moment when a change is refused.
@@ -1598,63 +1852,71 @@ static void draw_notice(GContext *ctx, GRect bounds) {
                      GRect(4, 0, bounds.size.w - 8, HEADER_H), GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
-static const Stat RUN_SUMMARY[] = {
-  STAT_DIST, STAT_ELAPSED, STAT_MOVING, STAT_AVG_PACE, STAT_AVG_HR, STAT_MAX_HR, STAT_GAIN, STAT_LOSS,
+// Until the config page sends an activity's summary.
+static const uint8_t RUN_SUMMARY[] = {
+  STAT_DIST, STAT_ELAPSED, STAT_MOVING, STAT_AVG_PACE, STAT_GAIN, STAT_AVG_HR, STAT_MAX_HR, STAT_ELAPSED_ALL,
 };
-static const Stat WORKOUT_SUMMARY[] = {STAT_ELAPSED, STAT_AVG_HR, STAT_MAX_HR};
-static const Stat SKI_SUMMARY[] = {
-  STAT_RUNS, STAT_VERT, STAT_DOWN_DIST, STAT_TOP_SPEED, STAT_ELAPSED, STAT_AVG_HR, STAT_MAX_HR,
+static const uint8_t WORKOUT_SUMMARY[] = {STAT_ELAPSED, STAT_AVG_HR, STAT_MAX_HR, STAT_LAP, STAT_ROUND, STAT_WORK, STAT_ELAPSED_ALL};
+static const uint8_t SKI_SUMMARY[] = {
+  STAT_RUNS, STAT_VERT, STAT_TOP_SPEED, STAT_DOWN_DIST, STAT_ELAPSED, STAT_AVG_HR, STAT_MAX_HR,
 };
 
-static const Stat *summary_stats(int *count) {
-  if (workout()) {
-    *count = ARRAY_LENGTH(WORKOUT_SUMMARY);
-    return WORKOUT_SUMMARY;
+// Into [out], the summary's stats; a workout timer's only when one ran. Their count.
+static int summary_stats(Stat *out) {
+  const uint8_t *from = RUN_SUMMARY;
+  int count = ARRAY_LENGTH(RUN_SUMMARY);
+  if (s_buttons_mode == s_settings.mode) {
+    from = s_summary;
+    count = s_summary_count;
+  } else if (workout()) {
+    from = WORKOUT_SUMMARY;
+    count = ARRAY_LENGTH(WORKOUT_SUMMARY);
+  } else if (act()->kind == KIND_SKI) {
+    from = SKI_SUMMARY;
+    count = ARRAY_LENGTH(SKI_SUMMARY);
   }
-  if (act()->kind == KIND_SKI) {
-    *count = ARRAY_LENGTH(SKI_SUMMARY);
-    return SKI_SUMMARY;
+  int n = 0;
+  for (int i = 0; i < count; i++) {
+    bool timer_stat = from[i] == STAT_ROUND || from[i] == STAT_WORK || from[i] == STAT_ROUND_TIME;
+    if (timer_stat && s.timer_phase == TIMER_NONE) continue;
+    out[n++] = from[i];
   }
-  *count = ARRAY_LENGTH(RUN_SUMMARY);
-  return RUN_SUMMARY;
+  return n;
 }
 
-static int summary_visible_rows(void) {
-  return (layer_get_bounds(s_layer).size.h - HEADER_H) / SUMMARY_ROW_H;
-}
+// Below the big first stat, a grid of two rows of two; Up and Down scroll it a row at a time.
+#define SUMMARY_GRID 4
+#define SUMMARY_HERO_H 70
 
 static void draw_summary(GContext *ctx, GRect bounds) {
+  Stat stats[SUMMARY_MAX];
+  int count = summary_stats(stats);
+  char title[32];
+  snprintf(title, sizeof(title), "%s DONE", act()->name);
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, GColorBlack);
+  graphics_context_set_fill_color(ctx, s.error[0] ? GColorRed : GColorBlack);
   graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, HEADER_H), 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorWhite);
-  int count;
-  const Stat *stats = summary_stats(&count);
-  char title[32];
-  snprintf(title, sizeof(title), "%s SUMMARY", act()->name);
-  if (s.error[0]) {
-    graphics_context_set_fill_color(ctx, GColorRed);
-    graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, HEADER_H), 0, GCornerNone);
-  }
   graphics_draw_text(ctx, s.error[0] ? s.error : title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(4, 0, bounds.size.w - 8, HEADER_H),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+                     GRect(4, 0, bounds.size.w - 8, HEADER_H), GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (!count) return;
+  // The first stat big across the top, the rest two by two under it.
+  const char *label;
+  char value[16];
+  format_stat(stats[0], &label, value, sizeof(value));
   graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(0, HEADER_H + 2, bounds.size.w, 20),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_draw_text(ctx, value, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD), GRect(0, HEADER_H + 14, bounds.size.w, 50),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  int top = HEADER_H + SUMMARY_HERO_H, w = bounds.size.w / 2, h = (bounds.size.h - top) / (SUMMARY_GRID / 2);
   graphics_context_set_stroke_color(ctx, GColorLightGray);
-  int rows = summary_visible_rows();
-  for (int r = 0; r < rows && s.summary_top + r < count; r++) {
-    const char *label = "";
-    char value[16];
-    format_stat(stats[s.summary_top + r], &label, value, sizeof(value));
-    int y = HEADER_H + r * SUMMARY_ROW_H;
-    graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                       GRect(6, y + 8, bounds.size.w / 2, 22),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    graphics_draw_text(ctx, value, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD),
-                       GRect(bounds.size.w / 2, y, bounds.size.w / 2 - 6, 34),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
-    graphics_draw_line(ctx, GPoint(0, y + SUMMARY_ROW_H - 1), GPoint(bounds.size.w, y + SUMMARY_ROW_H - 1));
+  graphics_draw_line(ctx, GPoint(0, top), GPoint(bounds.size.w, top));
+  graphics_draw_line(ctx, GPoint(0, top + h), GPoint(bounds.size.w, top + h));
+  graphics_draw_line(ctx, GPoint(w, top), GPoint(w, bounds.size.h));
+  for (int i = 0; i < SUMMARY_GRID && 1 + s.summary_top + i < count; i++) {
+    draw_stat(ctx, stats[1 + s.summary_top + i], GRect(i % 2 * w, top + i / 2 * h, w, h), GTextAlignmentCenter, w);
   }
 }
 
@@ -1684,32 +1946,110 @@ static void draw_hold_ring(GContext *ctx, GRect bounds) {
   graphics_context_set_stroke_width(ctx, 1);
 }
 
-// The first screen: the activities the phone puts on the watch, one per row.
+// The picked name in the list, when too long for its row, scrolls to its end and back, a pause at each.
+#define MARQUEE_MS 50
+#define MARQUEE_STEP 2
+#define MARQUEE_PAUSE 20  // ticks
+#define PICKER_LOGO_W 12
+static AppTimer *s_marquee_timer;
+static int s_marquee_pick = -1;  // the activity scrolling
+static int s_marquee_x;          // how far it has scrolled
+static int s_marquee_over;       // how much wider than its room it is
+static int s_marquee_wait;       // ticks left of a pause
+
+static void marquee_tick(void *context) {
+  s_marquee_timer = NULL;
+  if (!s.picking || s_marquee_over <= 0) return;
+  if (s_marquee_wait > 0) {
+    s_marquee_wait--;
+  } else if (s_marquee_x < s_marquee_over) {
+    s_marquee_x += MARQUEE_STEP;
+    if (s_marquee_x >= s_marquee_over) {
+      s_marquee_x = s_marquee_over;
+      s_marquee_wait = MARQUEE_PAUSE;
+    }
+  } else {
+    s_marquee_x = 0;
+    s_marquee_wait = MARQUEE_PAUSE;
+  }
+  layer_mark_dirty(s_layer);
+  s_marquee_timer = app_timer_register(MARQUEE_MS, marquee_tick, NULL);
+}
+
+// The first screen: the activities the phone puts on the watch, one per row, each with a bar of its color
+// and what it records; the picked one filled with its color.
 static void draw_picker(GContext *ctx, GRect bounds) {
+  int w = bounds.size.w;
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
   graphics_context_set_fill_color(ctx, GColorBlack);
-  graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, HEADER_H), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, 0, w, HEADER_H), 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, "CHOOSE ACTIVITY", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(4, 0, bounds.size.w - 8, HEADER_H),
+                     GRect(4, 0, w - 8, HEADER_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   // Rows no taller than a sixth of the screen, so a short list doesn't sprawl.
   int rows = 0;
   for (int m = 0; m < s_settings.act_count; m++) rows += listed(m);
   int row_h = (bounds.size.h - HEADER_H) / (rows > 6 ? rows : 6);
+  GFont name_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), kind_font = fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD);
   int y = HEADER_H;
   for (int m = 0; m < s_settings.act_count; m++) {
     if (!listed(m)) continue;
     bool picked = m == s.pick;
-    if (picked) {
-      graphics_context_set_fill_color(ctx, GColorIslamicGreen);
-      graphics_fill_rect(ctx, GRect(0, y, bounds.size.w, row_h), 0, GCornerNone);
+    GColor color = s_acts[m].color;
+    GRect row = GRect(0, y, w, row_h);
+    graphics_context_set_fill_color(ctx, color);
+    graphics_fill_rect(ctx, picked ? row : GRect(0, y + 4, 6, row_h - 8), 0, GCornerNone);
+    GColor ink = picked ? gcolor_legible_over(color) : GColorBlack;
+    const char *kind = s_acts[m].kind == KIND_WORKOUT ? "HR" : s_acts[m].kind == KIND_SKI ? "SKI" : "GPS";
+    int kind_w = graphics_text_layout_get_content_size(kind, kind_font, GRect(0, 0, w, 18),
+                                                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight).w;
+    // What it records ends short of a logo at the right; Ski has none, and keeps the column.
+    int kind_right = w - 8 - PICKER_LOGO_W - 4;
+    // The name stops short of what it records.
+    GRect room = GRect(12, y + (row_h - 30) / 2, kind_right - kind_w - 6 - 12, 30);
+    graphics_context_set_text_color(ctx, ink);
+    int name_w = graphics_text_layout_get_content_size(s_acts[m].name, name_font, GRect(0, 0, 1000, 30),
+                                                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft).w;
+    if (picked && name_w > room.size.w) {
+      if (s_marquee_pick != m) {
+        s_marquee_pick = m;
+        s_marquee_x = 0;
+        s_marquee_wait = MARQUEE_PAUSE;
+      }
+      s_marquee_over = name_w - room.size.w;
+      if (!s_marquee_timer) s_marquee_timer = app_timer_register(MARQUEE_MS, marquee_tick, NULL);
+      graphics_draw_text(ctx, s_acts[m].name, name_font, GRect(room.origin.x - s_marquee_x, room.origin.y, name_w + 4, 30),
+                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+      // Text isn't clipped to its rect, so the row's color covers what's scrolled out of the room.
+      graphics_fill_rect(ctx, GRect(0, y, room.origin.x, row_h), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(room.origin.x + room.size.w, y, w - room.origin.x - room.size.w, row_h), 0, GCornerNone);
+    } else {
+      if (picked) {
+        s_marquee_over = 0;
+        s_marquee_pick = -1;
+      }
+      graphics_draw_text(ctx, s_acts[m].name, name_font, room, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
     }
-    graphics_context_set_text_color(ctx, picked ? GColorWhite : GColorBlack);
-    graphics_draw_text(ctx, s_acts[m].name, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                       GRect(10, y + (row_h - 30) / 2, bounds.size.w - 20, 30),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+    GColor detail = picked ? ink : GColorDarkGray;
+    graphics_context_set_text_color(ctx, detail);
+    graphics_draw_text(ctx, kind, kind_font, GRect(0, y + (row_h - 18) / 2, kind_right, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentRight, NULL);
+    GPoint logo = GPoint(w - 8 - PICKER_LOGO_W / 2, y + row_h / 2);
+    if (s_acts[m].kind == KIND_WORKOUT) {
+      // Red but on a picked row, where red may not show against its color.
+      fill_heart(ctx, GPoint(logo.x, logo.y - 1), 4, picked ? ink : GColorRed);
+    } else if (s_acts[m].kind == KIND_GPS) {
+      // A map pin: a ring with a point below.
+      graphics_context_set_fill_color(ctx, detail);
+      graphics_fill_circle(ctx, GPoint(logo.x, logo.y - 3), 5);
+      GPoint tip[] = {{-4, -1}, {4, -1}, {0, 7}};
+      GPath path = {.num_points = 3, .points = tip, .offset = logo};
+      gpath_draw_filled(ctx, &path);
+      graphics_context_set_fill_color(ctx, picked ? color : GColorWhite);
+      graphics_fill_circle(ctx, GPoint(logo.x, logo.y - 3), 2);
+    }
     y += row_h;
   }
 }
@@ -1754,6 +2094,8 @@ static void layer_update(Layer *layer, GContext *ctx) {
 
 static void send_state(uint32_t cmd);
 static void rebind(void);
+static void keep_press(uint8_t kind, time_t at);
+static bool phone_reachable(void);
 
 // When the phone was last heard from, counting the app's launch and the run's start as heard, since a phone
 // that hasn't spoken since either hasn't had the chance.
@@ -1767,12 +2109,22 @@ static uint8_t *s_samples;
 static int s_sample_count;
 static int s_sample_cap;
 
-// Runs the phone missed some of, each a uint16 length then [start uint32][name NUL][samples], oldest first.
+// Runs the phone missed some of, each a uint16 length then a record (see write_record), oldest first.
 static uint8_t *s_queue;
 static int s_queue_len;
 static int s_upload_offset = -1;  // how much of the oldest has gone, while sending it; -1 when not
 static bool s_upload_sending;     // a message of an upload is out, so a new upload waits for it
 static int s_pending_state = -1;  // a state message (its cmd) the busy outbox couldn't take; -1 for none
+// A run the phone joined was stopped while it was away, and it goes on recording until the watch's copy reaches it.
+static bool s_phone_recording;
+
+// Laps, bookmarks, pauses and resumes the phone didn't hear, oldest first, with when they were pressed; sent with
+// the workout.
+enum { PRESS_LAP = 1, PRESS_BOOKMARK = 2, PRESS_PAUSE = 3, PRESS_RESUME = 4 };
+static uint8_t s_press_kind[MAX_PRESSES];
+static uint32_t s_press_at[MAX_PRESSES];
+static int s_press_count;
+static int s_live_presses;  // how many of them the workout being sent holds
 
 static bool add_sample(uint8_t v) {
   if (s_sample_count == s_sample_cap) {
@@ -1818,16 +2170,26 @@ static uint8_t *s_live;
 static int s_live_len;
 
 static int record_len(void) {
-  return 4 + strlen(act()->name) + 1 + s_sample_count;
+  return 4 + strlen(act()->name) + 1 + 1 + 5 * s_press_count + s_sample_count;
 }
 
-// Writes the workout so far, record_len() bytes, at [p].
+// Writes the workout so far, record_len() bytes, at [p]: its start (uint32, little-endian, as the phone reads it),
+// the activity's name (NUL-terminated), the presses kept for the phone (a count, then each its kind and uint32
+// time), then the samples.
 static void write_record(uint8_t *p) {
-  int name_len = strlen(act()->name) + 1;
   uint32_t start = s.workout_start;
-  memcpy(p, &start, 4);  // little-endian, as the phone reads it
-  memcpy(p + 4, act()->name, name_len);
-  memcpy(p + 4 + name_len, s_samples, s_sample_count);
+  memcpy(p, &start, 4);
+  p += 4;
+  int name_len = strlen(act()->name) + 1;
+  memcpy(p, act()->name, name_len);
+  p += name_len;
+  *p++ = s_press_count;
+  for (int i = 0; i < s_press_count; i++) {
+    *p++ = s_press_kind[i];
+    memcpy(p, &s_press_at[i], 4);
+    p += 4;
+  }
+  memcpy(p, s_samples, s_sample_count);
 }
 
 // Adds the stopped workout to the queue to send, and keeps the queue; false if it doesn't fit.
@@ -1859,11 +2221,19 @@ static const uint8_t *upload_data(int *len) {
   return s_queue + 2;
 }
 
-// Stops sending the run in progress; unless it was saved, the phone still lacks what it missed.
+// Stops sending the run in progress; unless it was saved, the phone still lacks what it missed. Once saved, the
+// presses it held are the phone's, and those pressed while it went are still to send.
 static void end_live(bool saved) {
   free(s_live);
   s_live = NULL;
-  if (!saved) s.phone_missed = true;
+  if (!saved) {
+    s.phone_missed = true;
+    return;
+  }
+  s_press_count -= s_live_presses;
+  memmove(s_press_kind, s_press_kind + s_live_presses, s_press_count);
+  memmove(s_press_at, s_press_at + s_live_presses, s_press_count * sizeof(s_press_at[0]));
+  if (s_press_count) s.phone_missed = true;
 }
 
 // Every message carries the protocol, so a phone that restarted mid-run still knows the watch's.
@@ -1916,6 +2286,7 @@ static void start_upload(void) {
     s_live = malloc(s_live_len);
     if (!s_live) return;  // tried again with the phone's next message
     write_record(s_live);
+    s_live_presses = s_press_count;
     // Cleared now so a miss while this is sent is sent again after it.
     s.phone_missed = false;
   } else if (!s_queue_len) {
@@ -1943,9 +2314,10 @@ static void outbox_sent(DictionaryIterator *iter, void *context) {
       memmove(s_queue, s_queue + 2 + record, s_queue_len);
       if (s_queue_len) write_pieces(QUEUE_KEY, s_queue, s_queue_len);
       else delete_pieces(QUEUE_KEY);
-      // The phone has stopped the run it went on recording.
-      if (s.phone_recording) {
-        s.phone_recording = false;
+      // The phone has stopped the run it went on recording, the last queued.
+      if (s_phone_recording && !s_queue_len) {
+        s_phone_recording = false;
+        persist_delete(PHONE_RECORDING_KEY);
         s.error[0] = 0;
         layer_mark_dirty(s_layer);
       }
@@ -1956,6 +2328,11 @@ static void outbox_sent(DictionaryIterator *iter, void *context) {
 }
 
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
+  // A lap or bookmark the phone didn't ack is kept for it, at when it was pressed.
+  if (dict_find(iter, LAP_KEY)) keep_press(PRESS_LAP, s.lap_pressed);
+  if (dict_find(iter, BOOKMARK_KEY)) keep_press(PRESS_BOOKMARK, s.bookmark_pressed);
+  Tuple *pause = dict_find(iter, PAUSED_KEY);
+  if (pause) keep_press(pause->value->uint8 ? PRESS_PAUSE : PRESS_RESUME, s.pause_pressed);
   // Sent again from the start once the phone is heard from.
   if (dict_find(iter, WORKOUT_KEY) || dict_find(iter, WORKOUT_END_KEY)) {
     s_upload_sending = false;
@@ -1972,9 +2349,28 @@ static void send_watch_hr(void) {
   app_message_outbox_send();
 }
 
+// Counts the run's seconds in step with the phone's screen, which each totals message moves it to: the seconds the
+// phone shows from its next tick, else -1.
+static AppTimer *s_second;
+static int32_t s_elapsed_next = -1;
+
+static void second_tick(void *data) {
+  s_second = app_timer_register(1000, second_tick, NULL);
+  if (!s.running) return;
+  s.elapsed_s = s_elapsed_next >= 0 ? s_elapsed_next : s.elapsed_s + 1;
+  s_elapsed_next = -1;
+  // The phone runs the timer and sends it; apart, or until it has the presses kept here, the watch runs it on.
+  if (s.timer_phase != TIMER_NONE && (!phone_reachable() || s_press_count)) timer_advance(s.elapsed_s);
+  layer_mark_dirty(s_layer);
+}
+
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   time_t quiet = time(NULL) - s_companion_at;
-  if (quiet >= COMPANION_PING_S && quiet % COMPANION_PING_S == 0) send_state(0);
+  // A phone with nothing to say never prompts the upload, so the ping does.
+  if (quiet >= COMPANION_PING_S && quiet % COMPANION_PING_S == 0) {
+    send_state(0);
+    start_upload();
+  }
   s.steps[s.steps_i] = (int)health_service_sum_today(HealthMetricStepCount);
   s.steps_i = (s.steps_i + 1) % CADENCE_WINDOW_S;
   // A recent chest-strap reading wins over the wrist sensor, which then drops
@@ -1992,7 +2388,6 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   // The phone records heart rate; without a strap it only has the wrist's.
   if (s.running && !strap && s.hr > 0 && time(NULL) % WATCH_HR_S == 0) send_watch_hr();
   if (s.running) {
-    s.elapsed_s++;
     if (s.hr > s.hr_max) s.hr_max = s.hr;
     if (s.hr > 0) {
       s.hr_sum += s.hr;
@@ -2002,7 +2397,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   layer_mark_dirty(s_layer);
 }
 
-// cmd is CMD_START_KEY, CMD_STOP_KEY, HELLO_KEY or 0 for none.
+// cmd is CMD_STOP_KEY, HELLO_KEY or 0 for none.
 static void send_state(uint32_t cmd) {
   DictionaryIterator *out;
   AppMessageResult result = outbox_begin(&out);
@@ -2027,10 +2422,11 @@ static void send_state(uint32_t cmd) {
   if (s_send_acts) dict_write_data(out, ACTIVITIES_KEY, s_act_data, s_act_len);
   s_send_acts = false;
   if (cmd) dict_write_uint8(out, cmd, 1);
-  if (cmd == HELLO_KEY) {
-    dict_write_uint32(out, INBOX_KEY, INBOX_BYTES);
-    dict_write_uint8(out, QUEUED_KEY, queued_count());
-  }
+  if (s.started) dict_write_uint32(out, RUN_AT_KEY, s.workout_start);
+  if (cmd == HELLO_KEY) dict_write_uint32(out, INBOX_KEY, INBOX_BYTES);
+  if (s_queue_len) dict_write_uint8(out, QUEUED_KEY, queued_count());
+  // So a phone that set up or called off a run while the watch was away sees it's out of step.
+  if (s.ready) dict_write_uint8(out, CO_READY, 1);
   if (s_pause_changed) dict_write_uint8(out, PAUSED_KEY, !s.running);
   s_pause_changed = false;
   app_message_outbox_send();
@@ -2055,8 +2451,8 @@ static void show_indicator(void) {
 // Starts the run's heart rate samples, which cover for the phone if it misses some.
 static void begin_samples(void) {
   forget_samples();
+  s_press_count = 0;
   s.workout_start = time(NULL);
-  s.phone_missed = false;  // a run only starts with the phone there
 }
 
 // The phone can hear the watch: connected, and during a run heard from lately, as it sends totals every few seconds.
@@ -2078,29 +2474,88 @@ static void show_notice(const char *text) {
   layer_mark_dirty(s_layer);
 }
 
-// The phone holds the recording, so a change it can't hear is refused.
-static void show_disconnected(void) {
-  show_notice("Watch disconnected");
+// A run set up on the phone, kept for its start away from the phone: the workout timer, if any.
+typedef struct {
+  uint8_t timer_phase;  // TIMER_NONE without a timer, else TIMER_WORK
+  int32_t timer_rounds;
+  WorkoutTimer timer;
+} ReadySave;
+
+// Set up on the phone with [iter]'s timer, if any: the activity's screens wait for Start, the timer's first round shown.
+static void enter_ready(DictionaryIterator *iter) {
+  s.picking = false;
+  s.ready = true;
+  s.screen = has_screens() ? shown_screen(-1, 1) : 0;
+  Tuple *mode = dict_find(iter, CO_TIMER_MODE);
+  s.timer_phase = TIMER_NONE;
+  if (mode) {
+    s.timer = (WorkoutTimer){
+      .mode = mode->value->uint8,
+      .work_s = dict_find(iter, CO_TIMER_SET_WORK_S)->value->uint32,
+      .rest_s = dict_find(iter, CO_TIMER_SET_REST_S)->value->uint32,
+      .cap_s = dict_find(iter, CO_TIMER_CAP_S)->value->uint32,
+      .work_done = -1,
+    };
+    s.timer_rounds = dict_find(iter, CO_TIMER_ROUNDS)->value->uint16;
+    s.timer_phase = TIMER_WORK;
+    s.timer_round = 1;
+    timer_advance(0);
+  }
+  ReadySave r = {.timer_phase = s.timer_phase, .timer_rounds = s.timer_rounds, .timer = s.timer};
+  persist_write_data(READY_KEY, &r, sizeof(r));
 }
 
-// The companion records every activity; the watch keeps heart rate too, for when the phone misses some.
-static void start_run(void) {
-  if (!phone_reachable()) {
-    show_disconnected();
-    return;
+// Started, or called off.
+static void leave_ready(void) {
+  s.ready = false;
+  persist_delete(READY_KEY);
+}
+
+// Started here or on the phone: a timer set up on the phone runs from now, until the phone's takes over.
+static void start_ready(void) {
+  if (s.timer_phase != TIMER_NONE) {
+    s.timer.done = 0;
+    s.timer.done_work_s = 0;
+    s.timer.round_start = 0;
+    s.timer.work_done = -1;
+    timer_advance(0);
   }
-  // A run stopped while the phone was away must stop the phone's first, or the new one would join it.
-  if (s_queue_len) {
+  leave_ready();
+}
+
+// A run set up before the app closed, still waiting.
+static void load_ready(void) {
+  if (!persist_exists(READY_KEY)) return;
+  ReadySave r;
+  persist_read_data(READY_KEY, &r, sizeof(r));
+  s.ready = true;
+  s.timer_phase = r.timer_phase;
+  s.timer_rounds = r.timer_rounds;
+  s.timer = r.timer;
+  if (s.timer_phase != TIMER_NONE) {
+    s.timer_round = 1;
+    timer_advance(0);
+  }
+}
+
+// The companion records every activity, joining one started here away from it; the watch keeps heart rate, laps,
+// pauses and the workout timer too, for when the phone misses some.
+static void start_run(void) {
+  // The phone's run must stop first, or the new one would join it.
+  if (s_phone_recording) {
     show_notice("Syncing with phone");
     return;
   }
+  bool reachable = phone_reachable();
   s.error[0] = 0;
   begin_samples();
+  s.phone_missed = !reachable;
   s.started = true;
   s.running = true;
+  start_ready();
   show_indicator();
   vibes_short_pulse();
-  send_state(CMD_START_KEY);
+  send_state(0);
   layer_mark_dirty(s_layer);
 }
 
@@ -2118,6 +2573,7 @@ static void end_run(void) {
     if (!queue_workout()) strncpy(s.error, "Watch copy lost: storage full", sizeof(s.error) - 1);
   }
   forget_samples();
+  s_press_count = 0;  // queued with the workout, or heard by the phone
   s.started = false;
   s.running = false;
   s.confirm_stop = false;
@@ -2127,13 +2583,36 @@ static void end_run(void) {
   layer_mark_dirty(s_layer);
 }
 
+// Clears the stopped run's totals for a new one, keeping the watch's own readings and view.
+static void leave_summary(void) {
+  bool touch_locked = s.touch_locked;
+  int zoom = s.zoom;
+  uint8_t pick = s.pick;
+  int32_t sunset = s.sunset;
+  int hr = s.hr, strap_hr = s.strap_hr;
+  time_t strap_hr_at = s.strap_hr_at;
+  memset(&s, 0, sizeof(s));
+  s.timer_phase = TIMER_NONE;
+  s.touch_locked = touch_locked;
+  s.zoom = zoom;
+  s.pick = pick;
+  s.sunset = sunset;
+  s.hr = hr;
+  s.strap_hr = strap_hr;
+  s.strap_hr_at = strap_hr_at;
+  s.screen = has_screens() ? shown_screen(-1, 1) : 0;
+}
+
 static void stop_run(void) {
   // A stop the phone can't hear (confirmed first): it records on until they reconnect, when the watch's copy
-  // stops it at this time.
+  // stops it at this time. One it never heard start it isn't recording.
   if (!phone_reachable()) {
     s.phone_missed = true;
-    s.phone_recording = true;
-    strncpy(s.error, "Stop syncs on reconnect", sizeof(s.error) - 1);
+    if (s_companion_at >= s.workout_start) {
+      s_phone_recording = true;
+      persist_write_bool(PHONE_RECORDING_KEY, true);
+      strncpy(s.error, "Stop syncs on reconnect", sizeof(s.error) - 1);
+    }
   }
   end_run();
   send_state(CMD_STOP_KEY);
@@ -2144,7 +2623,7 @@ static void choose_activity(void) {
   s.picking = false;
   s_settings.mode = s.pick;
   persist_write_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
-  s.screen = 0;
+  s.screen = has_screens() ? shown_screen(-1, 1) : 0;  // else the first shown once they come
   rebind();
   send_state(0);
 }
@@ -2168,6 +2647,7 @@ static void show_running(bool running) {
 // Pauses or resumes from the watch; the companion stops recording while paused.
 static void set_running(bool running) {
   show_running(running);
+  s.pause_pressed = time(NULL);
   s_pause_changed = true;
   send_state(0);
 }
@@ -2188,13 +2668,50 @@ static void hide_note(void *context) {
 
 static void show_note(const char *text, uint32_t ms) {
   s_note = text;
+  s_lap_time[0] = 0;
   if (s_note_timer) app_timer_cancel(s_note_timer);
   s_note_timer = app_timer_register(ms, hide_note, NULL);
   layer_mark_dirty(s_layer);
 }
 
-// Sends [key] to the phone, a bookmark or a lap of this moment, and says whether the message went: [sent] if it did.
-static void mark(uint32_t key, const char *sent) {
+// A lap the phone hasn't heard of yet: the watch's lap screens move on without waiting for it.
+static void lap_here(void) {
+  s.last_lap_s = s.elapsed_s - (s.lap ? s.lap_from_s : 0);
+  s.last_lap_m = s.dist_m - s.lap_start_m;
+  s.last_lap_moving_s = s.moving_s - s.lap_start_moving_s;
+  s.lap = (s.lap ? s.lap : 1) + 1;
+  s.lap_from_s = s.elapsed_s;
+  s.lap_start_m = s.dist_m;
+  s.lap_start_moving_s = s.moving_s;
+}
+
+// Keeps a press made [at] for the phone, which didn't hear it; it goes with the workout on reconnect.
+static void keep_press(uint8_t kind, time_t at) {
+  if (s_press_count == MAX_PRESSES) {
+    show_notice("Too many to keep");
+    return;
+  }
+  s_press_kind[s_press_count] = kind;
+  s_press_at[s_press_count++] = at;
+  s.phone_missed = true;
+  // A pause or resume shows as the run's state.
+  if (kind != PRESS_LAP && kind != PRESS_BOOKMARK) return;
+  // With a timer, Lap is the timer's: a lap only where it ends a round.
+  bool timer = s.timer_phase != TIMER_NONE;
+  bool counted = kind == PRESS_LAP && timer && timer_press(s.elapsed_s);
+  bool new_lap = kind == PRESS_LAP && (!timer || (counted && lap_ends_round()));
+  if (new_lap) lap_here();
+  vibes_short_pulse();
+  snprintf(s_lap_note, sizeof(s_lap_note), "LAP %ld DONE ON WATCH", (long)s.lap - 1);
+  show_note(kind == PRESS_BOOKMARK ? "BOOKMARK ON WATCH" : new_lap ? s_lap_note : "LAP KEPT ON WATCH", LOCK_SHOWN_MS);
+  // A countdown's last round stops the workout, as the phone would.
+  if (counted && s.timer.mode == MODE_COUNTDOWN && s.timer_phase == TIMER_DONE) stop_run();
+}
+
+// Sends [key] to the phone, a bookmark or a lap pressed [at], and says it went: [sent]. One the outbox won't take
+// is kept for the phone instead.
+static void mark(uint32_t key, const char *sent, time_t at) {
+  uint8_t kind = key == LAP_KEY ? PRESS_LAP : PRESS_BOOKMARK;
   DictionaryIterator *out;
   AppMessageResult result = outbox_begin(&out);
   if (result == APP_MSG_OK) {
@@ -2203,9 +2720,7 @@ static void mark(uint32_t key, const char *sent) {
     vibes_short_pulse();
     show_note(sent, LOCK_SHOWN_MS);
   } else {
-    APP_LOG(APP_LOG_LEVEL_ERROR, "mark outbox_begin failed: %d", (int)result);
-    vibes_double_pulse();
-    show_note("NOT SENT, TRY AGAIN", LOCK_SHOWN_MS);
+    keep_press(kind, at);
   }
 }
 
@@ -2243,6 +2758,14 @@ static bool offers(const uint8_t *b, int place, Action action) {
 
 // Whether the layout [b] lets each kind of screen the activity in hand shows pause, and the paused screen resume
 // and stop.
+static bool summary_ok(const uint8_t *stats, size_t len) {
+  if (len > SUMMARY_MAX) return false;
+  for (size_t i = 0; i < len; i++) {
+    if (stats[i] == STAT_NONE || stats[i] >= STAT_COUNT) return false;
+  }
+  return true;
+}
+
 static bool buttons_ok(const uint8_t *b, size_t len) {
   if (len != BUTTON_SLOTS) return false;
   for (int i = 0; i < BUTTON_SLOTS; i++) {
@@ -2273,27 +2796,47 @@ static void run_action(Action action, bool held, ButtonId button) {
       start_run();
       return;
     case ACT_BOOKMARK:
-    case ACT_LAP:
+    case ACT_LAP: {
       if (!run) return;
-      if (!phone_reachable()) {
-        show_disconnected();
-      } else if (action == ACT_LAP) {
-        s.lap_pressed = time(NULL);
-        mark(LAP_KEY, "LAP");
-      } else {
-        mark(BOOKMARK_KEY, "BOOKMARKED");
+      bool lap = action == ACT_LAP;
+      time_t now = time(NULL);
+      if (lap) s.lap_pressed = now;
+      else s.bookmark_pressed = now;
+      // The lap a press ends; with a timer, only one whose rounds Lap ends is a lap. Its time and pace are taken
+      // before keep_press moves the lap on.
+      snprintf(s_lap_note, sizeof(s_lap_note), "LAP %ld DONE", (long)(s.lap ? s.lap : 1));
+      bool numbered = s.timer_phase == TIMER_NONE || lap_ends_round();
+      char lap_time[16], lap_pace[16] = "";
+      format_duration(lap_time, sizeof(lap_time), s.elapsed_s - (s.lap ? s.lap_from_s : 0));
+      if (!workout()) {
+        format_pace(lap_pace, sizeof(lap_pace), per_km(s.moving_s - s.lap_start_moving_s, s.dist_m - s.lap_start_m));
+        strncat(lap_pace, s_settings.miles ? " /mi" : " /km", sizeof(lap_pace) - strlen(lap_pace) - 1);
+      }
+      if (phone_reachable()) mark(lap ? LAP_KEY : BOOKMARK_KEY, !lap ? "BOOKMARKED" : numbered ? s_lap_note : "LAP", now);
+      else keep_press(lap ? PRESS_LAP : PRESS_BOOKMARK, now);
+      if (s_note == s_lap_note && s_note_timer) {
+        strncpy(s_lap_time, lap_time, sizeof(s_lap_time));
+        strncpy(s_lap_pace, lap_pace, sizeof(s_lap_pace));
       }
       return;
+    }
     case ACT_PAUSE:
       if (!run) return;
-      // No pause without the phone; stopping is the one way out, once confirmed.
-      if (phone_reachable()) set_running(false);
-      else s.confirm_stop = true;
+      if (phone_reachable()) {
+        set_running(false);
+      } else {
+        keep_press(PRESS_PAUSE, time(NULL));
+        show_running(false);
+      }
       break;
     case ACT_RESUME:
       if (!paused()) return;
-      if (phone_reachable()) set_running(true);
-      else show_disconnected();
+      if (phone_reachable()) {
+        set_running(true);
+      } else {
+        keep_press(PRESS_RESUME, time(NULL));
+        show_running(true);
+      }
       return;
     case ACT_STOP:
       if (!s.started) return;
@@ -2309,8 +2852,8 @@ static void run_action(Action action, bool held, ButtonId button) {
       break;
     case ACT_NEXT_SCREEN:
     case ACT_PREV_SCREEN:
-      if (paused() || !has_screens() || s_screen_count < 2) return;
-      s.screen = (s.screen + (action == ACT_PREV_SCREEN ? s_screen_count - 1 : 1)) % s_screen_count;
+      if (paused() || !has_screens() || shown_count() < 2) return;
+      s.screen = shown_screen(s.screen, action == ACT_PREV_SCREEN ? -1 : 1);
       show_indicator();
       break;
     case ACT_ZOOM_IN:
@@ -2360,11 +2903,15 @@ static bool fixed_press(ButtonId button) {
       return true;
     }
     if (button == BUTTON_ID_SELECT) return true;
-    int count;
-    summary_stats(&count);
-    int top = s.summary_top + (up ? -1 : 1);
-    if (top >= 0 && top <= count - summary_visible_rows()) s.summary_top = top;
+    Stat stats[SUMMARY_MAX];
+    int count = summary_stats(stats);
+    int top = s.summary_top + (up ? -2 : 2);
+    if (top >= 0 && 1 + top + SUMMARY_GRID - 2 < count) s.summary_top = top;
   } else if (!s.started && button == BUTTON_ID_BACK && !s.scroll_x && !s.scroll_y) {
+    if (s.ready) {
+      leave_ready();
+      s.timer_phase = TIMER_NONE;
+    }
     s.picking = true;
     s.pick = s_settings.mode;
   } else {
@@ -2456,21 +3003,39 @@ static void rebind(void) {
   window_set_click_config_provider(s_window, click_config);
 }
 
-static void receive_chunk(int32_t offset, const uint8_t *data, uint16_t len) {
-  if (offset < 0 || offset + len > MAP_W * MAP_H) {
-    APP_LOG(APP_LOG_LEVEL_ERROR, "image chunk out of range: %ld+%u", (long)offset, len);
+// The map's two buffers take most of the heap, so they're only kept while the activity in hand has a map screen.
+static void size_map(void) {
+  if (has_map() && !s_map) {
+    s_map = gbitmap_create_blank_with_palette(GSize(MAP_W, MAP_H), GBitmapFormat4BitPalette, s_palette, false);
+  } else if (!has_map() && s_map) {
+    gbitmap_destroy(s_map);
+    s_map = NULL;
+    s_has_image = false;
+  }
+}
+
+#define MAP_ROW_BYTES (MAP_W / 2)
+
+static void receive_chunk(int32_t offset, const uint8_t *data, uint16_t len, const Tuple *palette) {
+  // One sent for a map activity just left.
+  if (!s_map) return;
+  if (offset < 0 || offset + len > MAP_ROW_BYTES * MAP_H || (palette && palette->length != sizeof(s_palette))) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "bad image chunk: %ld+%u", (long)offset, len);
     return;
   }
-  uint8_t *pixels = gbitmap_get_data(s_back);
-  uint16_t stride = gbitmap_get_bytes_per_row(s_back);
+  if (palette && memcmp(s_palette, palette->value->data, sizeof(s_palette))) {
+    memcpy(s_palette, palette->value->data, sizeof(s_palette));
+    s_map_rows = 0;
+  }
+  uint8_t *pixels = gbitmap_get_data(s_map);
+  uint16_t stride = gbitmap_get_bytes_per_row(s_map);
   for (uint16_t i = 0; i < len; i++) {
     int32_t p = offset + i;
-    pixels[p / MAP_W * stride + p % MAP_W] = data[i];
+    pixels[p / MAP_ROW_BYTES * stride + p % MAP_ROW_BYTES] = data[i];
   }
-  if (offset + len == MAP_W * MAP_H) {
-    GBitmap *shown = s_front;
-    s_front = s_back;
-    s_back = shown;
+  int rows = (offset + len) / MAP_ROW_BYTES;
+  if (rows > s_map_rows) s_map_rows = rows;
+  if (offset + len == MAP_ROW_BYTES * MAP_H) {
     s_has_image = true;
     s.shift = GPoint(0, 0);  // the new image is drawn around the scrolled centre
   }
@@ -2568,7 +3133,9 @@ static bool apply_config(DictionaryIterator *iter) {
     // Kept for a run in progress too: they're only how it's shown and worked.
     Tuple *screens = dict_find(iter, SET_SCREENS_KEY);
     Tuple *b = dict_find(iter, SET_BUTTONS_KEY);
+    Tuple *summary;
     bool ok = screens->length && set_screens(s_settings.mode, screens->value->data, screens->length);
+    if (ok) size_map();
     if (!ok) {
       APP_LOG(APP_LOG_LEVEL_ERROR, "invalid screens for %s", act()->name);
       strncpy(s.error, "Invalid screens", sizeof(s.error) - 1);
@@ -2577,14 +3144,20 @@ static bool apply_config(DictionaryIterator *iter) {
       APP_LOG(APP_LOG_LEVEL_ERROR, "invalid buttons for %s", act()->name);
       strncpy(s.error, "Invalid buttons", sizeof(s.error) - 1);
       s_refused_mode = s_settings.mode;
+    } else if (!(summary = dict_find(iter, SET_SUMMARY_KEY)) || !summary_ok(summary->value->data, summary->length)) {
+      APP_LOG(APP_LOG_LEVEL_ERROR, "invalid summary for %s", act()->name);
+      strncpy(s.error, "Invalid summary", sizeof(s.error) - 1);
+      s_refused_mode = s_settings.mode;
     } else {
+      memcpy(s_summary, summary->value->data, summary->length);
+      s_summary_count = summary->length;
       memcpy(s_buttons, b->value->data, BUTTON_SLOTS);
       s_buttons_mode = s_settings.mode;
       s.error[0] = 0;
       rebind();
       send_state(0);  // whether to draw a map may have changed
     }
-    if (s.screen >= s_screen_count) s.screen = 0;
+    if (s.screen >= s_screen_count || !screen_shown(s.screen)) s.screen = shown_screen(-1, 1);
   }
   layer_mark_dirty(s_layer);
   return dict_find(iter, SET_OVERLAY_KEY) || dict_find(iter, SET_SHOWN_KEY) || dict_find(iter, SET_SCREENS_FOR_KEY);
@@ -2613,8 +3186,11 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     return;
   }
   start_upload();
-  // The phone has reset its track, so later stats would overwrite the stopped run's.
-  if (s.summary) return;
+  // The phone has reset its track, so later stats would overwrite the stopped run's; a run it starts replaces the summary.
+  if (s.summary) {
+    if (!dict_find(iter, CO_RUN_STARTED) && !dict_find(iter, CO_READY)) return;
+    leave_summary();
+  }
   Tuple *t;
   if (dict_find(iter, SET_MILES_KEY)) apply_settings(iter);
   // Run started or stopped from the phone app.
@@ -2623,6 +3199,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     begin_samples();
     s.started = true;
     s.running = true;
+    start_ready();
     show_indicator();
     vibes_short_pulse();
   }
@@ -2630,8 +3207,16 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     end_run();
     return;
   }
-  // The phone's pause state wins: it may have been paused or resumed there.
-  if ((t = dict_find(iter, CO_RUN_PAUSED)) && s.started && t->value->uint8 == s.running) show_running(!t->value->uint8);
+  if (dict_find(iter, CO_READY) && !s.started) enter_ready(iter);
+  // Called off on the phone: back to the list.
+  if (dict_find(iter, CO_RUN_STOPPED) && s.ready) {
+    leave_ready();
+    s.timer_phase = TIMER_NONE;
+    s.picking = true;
+    s.pick = s_settings.mode;
+  }
+  // The phone's pause state wins, as it may have been paused or resumed there, once it has the watch's.
+  if ((t = dict_find(iter, CO_RUN_PAUSED)) && !s_press_count && s.started && t->value->uint8 == s.running) show_running(!t->value->uint8);
   // Run totals from the companion. Pace is absent while stopped.
   if ((t = dict_find(iter, CO_DIST))) {
     s.dist_m = t->value->uint32;
@@ -2654,16 +3239,22 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s.ski_state = dict_find(iter, CO_SKI_STATE)->value->uint8;
   }
   if ((t = dict_find(iter, CO_MOVING))) s.moving_s = t->value->uint32;
-  if ((t = dict_find(iter, CO_LAP))) {
+  // The phone's time, so the two show the same; it waits, like its laps, until the phone has the presses kept here.
+  if ((t = dict_find(iter, CO_TIME_S)) && !s_press_count) {
+    s_elapsed_next = t->value->uint32;
+    s.elapsed_s = s_elapsed_next > 0 ? s_elapsed_next - 1 : 0;
+    app_timer_reschedule(s_second, dict_find(iter, CO_TIME_NEXT_MS)->value->uint16);
+  }
+  // The phone's laps wait until it has the ones kept here, which the watch's screens already count.
+  if ((t = dict_find(iter, CO_LAP)) && !s_press_count) {
     int32_t lap = t->value->uint16;
     // A lap from the route's start line or the phone; one pressed here buzzed already, and a timer's rounds buzz
     // as its phases change.
     if (s.lap && lap > s.lap && time(NULL) - s.lap_pressed > PHONE_MISSED_S && !dict_find(iter, CO_TIMER_ROUND)) {
       vibes_double_pulse();
     }
+    s.lap_from_s = s.elapsed_s - (int32_t)dict_find(iter, CO_LAP_S)->value->uint32;
     s.lap = lap;
-    s.lap_s = dict_find(iter, CO_LAP_S)->value->uint32;
-    s.lap_s_at = time(NULL);
     s.lap_start_m = dict_find(iter, CO_LAP_START_M)->value->uint32;
     s.lap_start_moving_s = dict_find(iter, CO_LAP_START_MOVING)->value->uint32;
     Tuple *last = dict_find(iter, CO_LAST_LAP_S);
@@ -2678,7 +3269,8 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s.split_start_moving_s = split;
     Tuple *last_split = dict_find(iter, CO_LAST_SPLIT_S);
     s.last_split_s = last_split ? (int32_t)last_split->value->uint32 : -1;
-    receive_timer(iter);
+    // The phone's timer waits until it has the presses kept here, which the watch's timer already counts.
+    if (!s_press_count) receive_timer(iter);
     receive_more(iter);
   }
   if ((t = dict_find(iter, CO_HR))) {
@@ -2694,6 +3286,11 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   }
   if ((t = dict_find(iter, CO_REMAIN))) {
     Tuple *laps = dict_find(iter, CO_ROUTE_LAPS);
+    // Starting or ending a route starts the screens over, so a route opens on its map.
+    if (s.has_course != (laps != NULL) && has_screens()) {
+      s.has_course = laps != NULL;
+      s.screen = shown_screen(-1, 1);
+    }
     s.has_course = laps != NULL;
     s.remain_m = t->value->int32;
     if (laps) {
@@ -2707,7 +3304,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     s.off_course = off;
   }
   if ((t = dict_find(iter, CO_IMG_DATA))) {
-    receive_chunk(dict_find(iter, CO_IMG_OFFSET)->value->int32, t->value->data, t->length);
+    receive_chunk(dict_find(iter, CO_IMG_OFFSET)->value->int32, t->value->data, t->length, dict_find(iter, CO_IMG_PALETTE));
   }
   if ((t = dict_find(iter, CO_MARKER_X))) {
     s.has_marker = true;
@@ -2787,6 +3384,12 @@ static void load_run(void) {
   // A run saved before the watch kept workout samples has no start; its elapsed time gives one.
   s.workout_start = r.workout_start ? r.workout_start : time(NULL) - s.elapsed_s;
   s.phone_missed = r.phone_missed;
+  s_press_count = r.press_count;
+  memcpy(s_press_kind, r.press_kind, sizeof(s_press_kind));
+  memcpy(s_press_at, r.press_at, sizeof(s_press_at));
+  s.timer_phase = r.timer_phase;
+  s.timer_rounds = r.timer_rounds;
+  s.timer = r.timer;
   s_samples = read_pieces(SAMPLES_KEY, &s_sample_count);
   s_sample_cap = s_samples ? s_sample_count : 0;
   if (!s_samples) s_sample_count = 0;
@@ -2814,9 +3417,15 @@ static void save_run(void) {
     .saved_at = time(NULL),
     .workout_start = s.workout_start,
     .phone_missed = s.phone_missed,
+    .press_count = s_press_count,
+    .timer_phase = s.timer_phase,
+    .timer_rounds = s.timer_rounds,
+    .timer = s.timer,
     // A workout's samples so far; reopening says so if they didn't fit.
     .samples_lost = s_sample_count && !write_pieces(SAMPLES_KEY, s_samples, s_sample_count),
   };
+  memcpy(r.press_kind, s_press_kind, sizeof(r.press_kind));
+  memcpy(r.press_at, s_press_at, sizeof(r.press_at));
   // A running activity's heart rate goes on in the background worker, after the samples kept so far.
   if (s.running && !r.samples_lost && persist_write_int(WORKER_START_KEY, s.workout_start) >= 0) {
     r.worker = app_worker_launch() == APP_WORKER_RESULT_SUCCESS;
@@ -2848,11 +3457,11 @@ int main(void) {
   if (s.started) s.phone_missed = true;
   s.zoom = 16;
   s.touch_locked = true;
-  // Open on the activity list unless an activity is already under way.
-  s.picking = !s.started;
+  if (!s.started) load_ready();
+  s_phone_recording = persist_exists(PHONE_RECORDING_KEY);
+  // Open on the activity list unless an activity is under way or set up.
+  s.picking = !s.started && !s.ready;
   s.pick = s_settings.mode;
-  s_front = gbitmap_create_blank(GSize(MAP_W, MAP_H), GBitmapFormat8Bit);
-  s_back = gbitmap_create_blank(GSize(MAP_W, MAP_H), GBitmapFormat8Bit);
   s_arrow = gpath_create(&ARROW_INFO);
   s_play = gpath_create(&PLAY_INFO);
   int steps = (int)health_service_sum_today(HealthMetricStepCount);
@@ -2876,6 +3485,7 @@ int main(void) {
   send_state(HELLO_KEY);
   app_timer_register(COMPANION_WAIT_MS, companion_check, NULL);
   tick_timer_service_subscribe(SECOND_UNIT, tick_handler);
+  s_second = app_timer_register(1000, second_tick, NULL);
   health_service_set_heart_rate_sample_period(1);
 
   app_event_loop();
@@ -2886,6 +3496,5 @@ int main(void) {
   window_destroy(s_window);
   gpath_destroy(s_arrow);
   gpath_destroy(s_play);
-  gbitmap_destroy(s_back);
-  gbitmap_destroy(s_front);
+  if (s_map) gbitmap_destroy(s_map);
 }

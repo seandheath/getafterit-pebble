@@ -1,0 +1,6 @@
+{
+  "activity": "Workout",
+  "screens": [[2, 58, 60, 2, 7, 0, 0, 0]],
+  "running": true,
+  "stats": {"TIME_S": 742, "HR": 188, "LAP": 6, "LAP_S": 67, "TIME": 742}
+}

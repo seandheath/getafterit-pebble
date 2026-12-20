@@ -1,5 +1,13 @@
 # Changelog
 
+## release-0.4.8 (2026-12-20)
+
+- The activity list shows each activity's colour: a bar beside each, the picked one filled with it
+- Each activity says what it records: GPS with a map pin, HR with a heart
+- A picked activity whose name is too long for its row scrolls
+- Stopping while the phone is out of reach asks with Resume over Stop, and says the phone stops at that time when they reconnect
+- Update the phone app to 0.3.13 with it: the phone now sends the activities' colours
+
 ## release-0.4.6 (2026-12-14)
 
 - Hold to stop is set on the watch's settings page, as a number of ms (needs phone app release-0.3.11)
