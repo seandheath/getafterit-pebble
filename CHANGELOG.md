@@ -1,5 +1,9 @@
 # Changelog
 
+## release-0.4.9 (2026-12-20)
+
+- The settings page's update link now opens in the phone's browser, which downloads the new version; open the download to install it with the Pebble app
+
 ## release-0.4.8 (2026-12-20)
 
 - The activity list shows each activity's colour: a bar beside each, the picked one filled with it

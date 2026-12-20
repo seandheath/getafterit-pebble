@@ -208,7 +208,9 @@ function escapeHtml(s) {
 // update: { text, url } from index.js's update check; url only when a newer release has a .pbw to install.
 module.exports = function (config, activities, update) {
   var notice = escapeHtml(update.text);
-  if (update.url) notice = '<a href="' + escapeHtml(update.url) + '">' + notice + '</a>';
+  // The Pebble app loads links in its settings view, which can't download; its Pebble.openUrl offers the browser,
+  // and the downloaded .pbw opens in the Pebble app to install.
+  if (update.url) notice = '<a href="#" onclick="Pebble.openUrl(' + escapeHtml(JSON.stringify(update.url)) + ');return false">' + notice + '</a>';
   var data = JSON.stringify({ config: config, activities: activities });
   return '<!DOCTYPE html><html><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Get After It</title><style>' +
