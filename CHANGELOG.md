@@ -1,5 +1,10 @@
 # Changelog
 
+## release-0.4.10 (2026-12-20)
+
+- New screenshots: the activity list with its colours and GPS and HR logos, and the appstore images to match.
+- README: the coloured list and the update link that opens the browser.
+
 ## release-0.4.9 (2026-12-20)
 
 - The settings page's update link now opens in the phone's browser, which downloads the new version; open the download to install it with the Pebble app

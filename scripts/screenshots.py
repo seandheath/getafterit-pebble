@@ -1,5 +1,6 @@
-"""README screenshots of the watch app, retaken from scratch: `make screenshots`, or only some
-with `make screenshots SHOTS="watch-map watch-stats"` (the names in WATCH, without .png). To try other screens,
+"""README screenshots of the watch app, and the appstore listing's in store/, retaken from scratch:
+`make screenshots`, or only some with `make screenshots SHOTS="watch-map watch-stats"` (the names in WATCH,
+without .png). To try other screens,
 give an activity's (the numbers ACTIVITIES has, eight a screen) and a folder to write to instead of docs/screenshots:
 `make screenshots SHOTS=watch-workout SCREENS="Workout=2,38,40,7,8,0,0,0" OUT=/tmp/shots`.
 
@@ -12,7 +13,8 @@ import io, json, math, os, subprocess, sys, time, urllib.error, urllib.parse, ur
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "docs", "screenshots")
+DOCS = os.path.join(ROOT, "docs", "screenshots")
+OUT = DOCS
 CACHE = os.path.expanduser("~/.cache/getafterit-screenshots")
 WATCH = ["watch-picker", "watch-map", "watch-stats", "watch-workout", "watch-ski"]
 CHOSEN = set(WATCH)  # main narrows it to the names asked for
@@ -204,14 +206,23 @@ def pebble(*args):
     subprocess.run(["pebble", *args, "--emulator", "emery"], check=True, capture_output=True)
 
 
+# The appstore listing's screenshots, at the watch's own size, from the README's.
+STORE = {"watch-map.png": "emery_1-map.png", "watch-stats.png": "emery_2-stats.png", "watch-workout.png": "emery_3-workout.png",
+         "watch-picker.png": "emery_4-picker.png"}
+
+
 def watch_shot(name):
     if not wanted(name):
         return
     path = os.path.join(CACHE, "watch.png")
     pebble("screenshot", "--no-open", path)
-    img = Image.open(path)
+    img = Image.open(path).convert("RGB")
     img.resize((img.width * 2, img.height * 2), Image.NEAREST).save(os.path.join(OUT, name))
     print("wrote", name, flush=True)
+    # Not for other screens tried with --out.
+    if name in STORE and OUT == DOCS:
+        img.save(os.path.join(ROOT, "store", STORE[name]))
+        print("wrote", STORE[name], flush=True)
 
 
 def watch():
@@ -276,11 +287,13 @@ def watch():
             if off == 0:
                 piece[197] = ByteArray(palette)
             send(piece, wait=0.3)
-        send({132: Int32(mx), 133: Int32(my), 134: Int32(-1), 128: Int32(int(res.length * 0.76)), 129: Uint8(0)})
+        # With the laps to follow it for, 0 for until stopping, as the phone sends on a route: without them it's no route.
+        left = int(res.length * 0.76)
+        send({132: Int32(mx), 133: Int32(my), 134: Int32(-1), 128: Int32(left), 115: Uint16(0), 116: Int32(left), 129: Uint8(0)})
         for k in range(5):
             metrics(1530 + k * 3, 463 + k, 298, 9, 7, 152 + k % 2)
         watch_shot("watch-map.png")
-        pebble("emu-button", "click", "up")  # back round to the last screen, the stats page
+        pebble("emu-button", "click", "down")  # on from the route's map to the stats page
         time.sleep(1)
         watch_shot("watch-stats.png")
 
@@ -299,11 +312,11 @@ def watch():
         """Mid-afternoon on a ski day, on a run."""
         relaunch()
         settings(extra=("Ski",), mode="Ski")
+        # Set up, then started, as the phone does: getting ready opens the watch on the first screen, the day's stats.
+        send({201: Uint8(1)})
         send({110: Uint8(1)})
         for k in range(3):  # metres, seconds, cm/s
             metrics(30200, 9100 + k, 80, 4700, 4604, 138, ski=(11, 14900, 3520, 1283, 1))
-        pebble("emu-button", "click", "up")
-        time.sleep(1)
         watch_shot("watch-ski.png")
 
     relaunch()  # the emulator keeps the app's storage, so a run it saved before could still be going

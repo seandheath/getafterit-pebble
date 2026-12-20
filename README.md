@@ -29,7 +29,8 @@ is too old for the other, the watch says which to update.
    the app list as **Get After It**.
 
 The settings page shows the installed version and, unless **Check GitHub for updates** is off, a link to a newer
-release's `.pbw` to install the same way.
+release. Tapping it asks to open the phone's browser, which downloads the `.pbw`; open the download and
+choose the Pebble app to install it.
 
 Activities are set in the phone app; their watch screens and buttons, and the watch's other settings, on the
 watch app's settings page in the Pebble app. Besides the activity so far, a screen can show lap and split
@@ -38,7 +39,8 @@ lifts and altitude.
 
 ## Using it
 
-- The app opens on the list of activities. **Up / Down** choose, **Select** picks.
+- The app opens on the list of activities, each with its color from the phone and what it records: **GPS**
+  or **HR** (heart rate). **Up / Down** choose, **Select** picks; a picked name too long for its row scrolls.
 - **Hold Select** to start, with or without the phone in reach. Before starting, **Back** returns to the list.
   You can also start from the phone. **Get ready** on the phone opens the watch on that activity with its
   workout timer, so you can walk away with the watch and start there.
