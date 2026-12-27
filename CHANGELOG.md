@@ -1,5 +1,9 @@
 # Changelog
 
+## release-0.4.11 (2026-12-27)
+
+- Wrist heart rate now reads the live per-sample sensor value instead of Pebble's 1-minute filtered average, so workout heart rate graphs show continuous readings
+
 ## release-0.4.10 (2026-12-20)
 
 - New screenshots: the activity list with its colours and GPS and HR logos, and the appstore images to match.

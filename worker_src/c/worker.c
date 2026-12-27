@@ -28,7 +28,7 @@ static void tick(struct tm *tick_time, TimeUnits units_changed) {
     return;
   }
   int due = (time(NULL) - s_start) / WORKOUT_SAMPLE_S + 1;
-  int hr = (int)health_service_peek_current_value(HealthMetricHeartRateBPM);
+  int hr = wrist_hr();
   while (s_count < due) {
     if (!append(s_count == due - 1 && hr > 0 && hr < SAMPLE_PAUSED ? hr : 0)) {
       // Storage full: the app finds the samples short when it reopens, and says so.

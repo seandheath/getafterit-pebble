@@ -2380,7 +2380,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
     s_strap_hr = strap;
     health_service_set_heart_rate_sample_period(strap ? 0 : 1);
   }
-  s.hr = strap ? s.strap_hr : (int)health_service_peek_current_value(HealthMetricHeartRateBPM);
+  s.hr = strap ? s.strap_hr : wrist_hr();
   if (s.started) {
     take_sample();
     if (time(NULL) - last_heard() > PHONE_MISSED_S) s.phone_missed = true;

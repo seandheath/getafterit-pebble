@@ -8,3 +8,9 @@
 // A run's heart rate every WORKOUT_SAMPLE_S, a byte each: bpm, 0 for none, or SAMPLE_PAUSED.
 #define WORKOUT_SAMPLE_S 5
 #define SAMPLE_PAUSED 255
+
+// Live per-sample wrist HR; falls back to the 1-minute filtered metric while raw has no reading yet.
+static inline int wrist_hr(void) {
+  int hr = (int)health_service_peek_current_value(HealthMetricHeartRateRawBPM);
+  return hr > 0 ? hr : (int)health_service_peek_current_value(HealthMetricHeartRateBPM);
+}
