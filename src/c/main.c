@@ -353,22 +353,22 @@ static Settings s_settings = {
 // Rows are Back, Up, Select, Down; columns press, hold, double press.
 static const uint8_t DEFAULT_BUTTONS[3][BUTTON_SLOTS] = {
   [KIND_GPS] = {
-    ACT_RECENTRE, ACT_NONE, ACT_TOUCH_LOCK, ACT_PREV_SCREEN, ACT_ZOOM_IN, ACT_NONE,  // map
-    ACT_BOOKMARK, ACT_PAUSE, ACT_LAP, ACT_NEXT_SCREEN, ACT_ZOOM_OUT, ACT_NONE,
-    ACT_NONE, ACT_NONE, ACT_NONE, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
-    ACT_BOOKMARK, ACT_PAUSE, ACT_LAP, ACT_NEXT_SCREEN, ACT_NONE, ACT_NONE,
+    ACT_RECENTRE, ACT_LAP, ACT_TOUCH_LOCK, ACT_PREV_SCREEN, ACT_ZOOM_IN, ACT_NONE,  // map
+    ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_ZOOM_OUT, ACT_NONE,
+    ACT_NONE, ACT_LAP, ACT_NONE, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
+    ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_NONE, ACT_NONE,
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_STOP, ACT_NONE,  // paused
     ACT_FLIP, ACT_NONE, ACT_NONE, ACT_RESUME, ACT_NONE, ACT_NONE,
   },
   [KIND_WORKOUT] = {
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE,  // map, which a workout hasn't
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE,
-    ACT_NONE, ACT_NONE, ACT_NONE, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
-    ACT_BOOKMARK, ACT_PAUSE, ACT_LAP, ACT_NEXT_SCREEN, ACT_NONE, ACT_NONE,
+    ACT_NONE, ACT_LAP, ACT_NONE, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
+    ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_NONE, ACT_NONE,
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_STOP, ACT_NONE,  // paused
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_RESUME, ACT_NONE, ACT_NONE,
   },
-  // No laps on the slopes, so Select presses aren't held back waiting for a second.
+  // No laps on the slopes.
   [KIND_SKI] = {
     ACT_RECENTRE, ACT_NONE, ACT_TOUCH_LOCK, ACT_PREV_SCREEN, ACT_ZOOM_IN, ACT_NONE,  // map
     ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_ZOOM_OUT, ACT_NONE,
@@ -1929,10 +1929,11 @@ static uint64_t now_ms(void) {
 
 // Fills beside the held button; full means the hold has done its thing.
 static void draw_hold_ring(GContext *ctx, GRect bounds) {
-  int y = s_hold_button == BUTTON_ID_UP ? bounds.size.h / 4
+  int x = s_hold_button == BUTTON_ID_BACK ? 18 : bounds.size.w - 18;
+  int y = s_hold_button == BUTTON_ID_UP || s_hold_button == BUTTON_ID_BACK ? bounds.size.h / 4
         : s_hold_button == BUTTON_ID_DOWN ? bounds.size.h * 3 / 4
         : bounds.size.h / 2;
-  GPoint c = GPoint(bounds.size.w - 18, y);
+  GPoint c = GPoint(x, y);
   uint64_t held = now_ms() - s_hold_start_ms;
   int32_t angle = held >= s_hold_ms ? TRIG_MAX_ANGLE : (int32_t)(TRIG_MAX_ANGLE * held / s_hold_ms);
   graphics_context_set_fill_color(ctx, GColorWhite);
@@ -2093,6 +2094,7 @@ static void layer_update(Layer *layer, GContext *ctx) {
 }
 
 static void send_state(uint32_t cmd);
+static void queue_unheard_stop(void);
 static void rebind(void);
 static void keep_press(uint8_t kind, time_t at);
 static bool phone_reachable(void);
@@ -2117,6 +2119,8 @@ static bool s_upload_sending;     // a message of an upload is out, so a new upl
 static int s_pending_state = -1;  // a state message (its cmd) the busy outbox couldn't take; -1 for none
 // A run the phone joined was stopped while it was away, and it goes on recording until the watch's copy reaches it.
 static bool s_phone_recording;
+// A live CMD_STOP_KEY is in flight; s_samples stays until it's acked, or queued if it fails or the app closes first.
+static bool s_stop_sending;
 
 // Laps, bookmarks, pauses and resumes the phone didn't hear, oldest first, with when they were pressed; sent with
 // the workout.
@@ -2297,6 +2301,10 @@ static void start_upload(void) {
 }
 
 static void outbox_sent(DictionaryIterator *iter, void *context) {
+  if (dict_find(iter, CMD_STOP_KEY) && s_stop_sending) {
+    s_stop_sending = false;
+    forget_samples();
+  }
   bool upload = dict_find(iter, WORKOUT_KEY) || dict_find(iter, WORKOUT_END_KEY);
   if (upload) s_upload_sending = false;
   // An upload given up since (offset -1) ignores the ack of its last message.
@@ -2325,6 +2333,7 @@ static void outbox_sent(DictionaryIterator *iter, void *context) {
     }
   }
   send_next();
+  if (s_upload_offset < 0 && s_pending_state < 0) start_upload();
 }
 
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
@@ -2333,6 +2342,7 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
   if (dict_find(iter, BOOKMARK_KEY)) keep_press(PRESS_BOOKMARK, s.bookmark_pressed);
   Tuple *pause = dict_find(iter, PAUSED_KEY);
   if (pause) keep_press(pause->value->uint8 ? PRESS_PAUSE : PRESS_RESUME, s.pause_pressed);
+  if (dict_find(iter, CMD_STOP_KEY) && s_stop_sending) queue_unheard_stop();
   // Sent again from the start once the phone is heard from.
   if (dict_find(iter, WORKOUT_KEY) || dict_find(iter, WORKOUT_END_KEY)) {
     s_upload_sending = false;
@@ -2408,6 +2418,7 @@ static void send_state(uint32_t cmd) {
   }
   if (result != APP_MSG_OK) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "outbox_begin failed: %d", (int)result);
+    if (cmd == CMD_STOP_KEY && s_stop_sending) queue_unheard_stop();
     return;
   }
   dict_write_int32(out, ZOOM_KEY, s.zoom);
@@ -2429,7 +2440,7 @@ static void send_state(uint32_t cmd) {
   if (s.ready) dict_write_uint8(out, CO_READY, 1);
   if (s_pause_changed) dict_write_uint8(out, PAUSED_KEY, !s.running);
   s_pause_changed = false;
-  app_message_outbox_send();
+  if (app_message_outbox_send() != APP_MSG_OK && cmd == CMD_STOP_KEY && s_stop_sending) queue_unheard_stop();
 }
 
 static void hide_indicator(void *context) {
@@ -2559,6 +2570,21 @@ static void start_run(void) {
   layer_mark_dirty(s_layer);
 }
 
+// The phone didn't hear this stop: queue the workout to send on reconnect, which stops the phone's run too.
+static void queue_unheard_stop(void) {
+  s_stop_sending = false;
+  delete_pieces(SAMPLES_KEY);  // kept from a close; in memory now, and the queue needs the room
+  bool queued = queue_workout();
+  if (!queued) strncpy(s.error, "Watch copy lost: storage full", sizeof(s.error) - 1);
+  forget_samples();
+  if (queued && s_companion_at >= s.workout_start) {
+    s_phone_recording = true;
+    persist_write_bool(PHONE_RECORDING_KEY, true);
+    strncpy(s.error, "Stop syncs on reconnect", sizeof(s.error) - 1);
+  }
+  layer_mark_dirty(s_layer);
+}
+
 // Ends the run on the watch; the caller decides whether the companion needs telling.
 // A run the phone missed some of is queued to send it.
 static void end_run(void) {
@@ -2572,7 +2598,7 @@ static void end_run(void) {
     delete_pieces(SAMPLES_KEY);  // kept from a close; in memory now, and the queue needs the room
     if (!queue_workout()) strncpy(s.error, "Watch copy lost: storage full", sizeof(s.error) - 1);
   }
-  forget_samples();
+  if (!s_stop_sending) forget_samples();
   s_press_count = 0;  // queued with the workout, or heard by the phone
   s.started = false;
   s.running = false;
@@ -2604,16 +2630,27 @@ static void leave_summary(void) {
 }
 
 static void stop_run(void) {
-  // A stop the phone can't hear (confirmed first): it records on until they reconnect, when the watch's copy
-  // stops it at this time. One it never heard start it isn't recording.
-  if (!phone_reachable()) {
+  // A stop the phone can't hear, or after a missed stretch: queue the workout to stop the phone at this time
+  // with all missed HR and presses, rather than racing a bare CMD_STOP ahead of it.
+  if (!phone_reachable() || s.phone_missed) {
     s.phone_missed = true;
-    if (s_companion_at >= s.workout_start) {
-      s_phone_recording = true;
-      persist_write_bool(PHONE_RECORDING_KEY, true);
-      strncpy(s.error, "Stop syncs on reconnect", sizeof(s.error) - 1);
+    int before = s_queue_len;
+    end_run();
+    if (s_queue_len > before) {
+      if (s_companion_at >= s.workout_start) {
+        s_phone_recording = true;
+        persist_write_bool(PHONE_RECORDING_KEY, true);
+        strncpy(s.error, "Stop syncs on reconnect", sizeof(s.error) - 1);
+        layer_mark_dirty(s_layer);
+      }
+      start_upload();
+    } else {
+      send_state(CMD_STOP_KEY);  // storage full: still try to stop the phone
     }
+    return;
   }
+  take_sample();
+  s_stop_sending = true;
   end_run();
   send_state(CMD_STOP_KEY);
 }
@@ -2716,7 +2753,9 @@ static void mark(uint32_t key, const char *sent, time_t at) {
   AppMessageResult result = outbox_begin(&out);
   if (result == APP_MSG_OK) {
     dict_write_uint8(out, key, 1);
-    app_message_outbox_send();
+    result = app_message_outbox_send();
+  }
+  if (result == APP_MSG_OK) {
     vibes_short_pulse();
     show_note(sent, LOCK_SHOWN_MS);
   } else {
@@ -2947,7 +2986,9 @@ static void double_handler(ClickRecognizerRef recognizer, void *context) {
 static Action hold_action(ButtonId button) {
   if (s.confirm_stop || s.picking || s.summary) return ACT_NONE;
   if (!s.started && button == BUTTON_ID_SELECT) return ACT_START;
-  return action_of(button, GESTURE_HOLD);
+  Action a = action_of(button, GESTURE_HOLD);
+  if (!s.started && (a == ACT_LAP || a == ACT_PAUSE || a == ACT_BOOKMARK || a == ACT_STOP)) return ACT_NONE;
+  return a;
 }
 
 static void hold_tick(void *context) {
@@ -3186,15 +3227,22 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     return;
   }
   start_upload();
-  // The phone has reset its track, so later stats would overwrite the stopped run's; a run it starts replaces the summary.
+  // If the phone stopped on its own while our CMD_STOP was in flight, we don't need to keep the samples.
+  if (dict_find(iter, CO_RUN_STOPPED) && s_stop_sending) {
+    s_stop_sending = false;
+    forget_samples();
+  }
+  bool stopping = s_phone_recording || s_stop_sending;
+  // The phone has reset its track, so later stats would overwrite the stopped run's; a new run it starts replaces
+  // the summary, but not while it is still recording the run we stopped here.
   if (s.summary) {
-    if (!dict_find(iter, CO_RUN_STARTED) && !dict_find(iter, CO_READY)) return;
+    if (stopping || (!dict_find(iter, CO_RUN_STARTED) && !dict_find(iter, CO_READY))) return;
     leave_summary();
   }
   Tuple *t;
   if (dict_find(iter, SET_MILES_KEY)) apply_settings(iter);
   // Run started or stopped from the phone app.
-  if (dict_find(iter, CO_RUN_STARTED) && !s.started) {
+  if (!stopping && dict_find(iter, CO_RUN_STARTED) && !s.started) {
     s.picking = false;
     begin_samples();
     s.started = true;
@@ -3207,7 +3255,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     end_run();
     return;
   }
-  if (dict_find(iter, CO_READY) && !s.started) enter_ready(iter);
+  if (!stopping && dict_find(iter, CO_READY) && !s.started) enter_ready(iter);
   // Called off on the phone: back to the list.
   if (dict_find(iter, CO_RUN_STOPPED) && s.ready) {
     leave_ready();
@@ -3400,6 +3448,7 @@ static void load_run(void) {
 }
 
 static void save_run(void) {
+  if (s_stop_sending) queue_unheard_stop();
   if (!s.started) {
     persist_delete(RUN_KEY);
     return;

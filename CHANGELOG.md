@@ -1,5 +1,12 @@
 # Changelog
 
+## release-0.4.12 (2026-12-28)
+
+- Keep a stopped workout summary and its heart rate totals intact when reconnecting while the phone is still recording
+- Queue unheard stops when a live stop fails or the watch app exits before acknowledgement, and avoid racing bare stop commands ahead of queued workouts
+- Fall back to keeping lap and bookmark presses on synchronous send failures
+- Change default Lap / next round button from double-press Select to hold Back
+
 ## release-0.4.11 (2026-12-27)
 
 - Wrist heart rate now reads the live per-sample sensor value instead of Pebble's 1-minute filtered average, so workout heart rate graphs show continuous readings

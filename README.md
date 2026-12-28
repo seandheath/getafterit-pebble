@@ -50,7 +50,7 @@ lifts and altitude.
 During an activity, until you change them (see below):
 
 - **Up / Down** switch screens.
-- **Select** bookmarks the moment; **double press Select** starts a new lap.
+- **Select** bookmarks the moment; **hold Back** starts a new lap.
 - **Hold Up / Down** zooms the map; **drag** the map to look around and **Back** returns to your position.
   The map starts locked against touch; **double press Back** to unlock it, and again to relock.
 - **Hold Select** pauses. While paused, **hold Up for 2 seconds** to stop and save, or press **Down** to resume.
