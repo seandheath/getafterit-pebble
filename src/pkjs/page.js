@@ -95,6 +95,7 @@ function script(data, stats, overlays, mapFields, actions, shows) {
         return '<div class="head">' + place + '</div>' +
           BUTTONS.map(function (b, i) {
             return '<div class="row buttons"><span>' + b + '</span>' + [0, 1, 2].map(function (g) {
+              if (i === 0 && g === 1) return '<select disabled><option>Back</option></select>';
               var at = (p * 4 + i) * 3 + g;
               return select(actions, layout[at], ref + '[' + at + ']=+this.value');
             }).join('') + '</div>';
@@ -169,7 +170,9 @@ function script(data, stats, overlays, mapFields, actions, shows) {
   // stop, or its screens or summary fall short; null if they don't.
   function stuck(act) {
     var b = act.buttons || c.buttons[act.kind];
-    function offers(place, action) { return b.slice(place * 12, place * 12 + 12).indexOf(action) >= 0; }
+    function offers(place, action) {
+      return b.slice(place * 12, place * 12 + 12).some(function (a, i) { return i !== 1 && a === action; });
+    }
     var map = act.screens.some(function (s) { return s[0] === 1; });
     var stats = act.screens.some(function (s) { return s[0] !== 1; });
     if (map && !offers(0, 3)) return 'nothing pauses on the map screen';
@@ -181,6 +184,7 @@ function script(data, stats, overlays, mapFields, actions, shows) {
     if (!act.summary.length || act.summary.indexOf(0) >= 0) return 'its summary needs a stat in every row';
     return null;
   }
+  function clearBackHold(b) { b[1] = b[13] = b[25] = 0; }
   window.save = function () {
     // The watch takes 100 to 10000 ms.
     if (!(c.stopHoldMs % 1 === 0 && c.stopHoldMs >= 100 && c.stopHoldMs <= 10000)) {
@@ -194,8 +198,12 @@ function script(data, stats, overlays, mapFields, actions, shows) {
         return;
       }
     }
+    c.buttons.forEach(clearBackHold);
     c.activities = {};
-    acts.forEach(function (a) { c.activities[a.name] = { shown: a.shown, screens: a.screens, summary: a.summary, buttons: a.buttons }; });
+    acts.forEach(function (a) {
+      if (a.buttons) clearBackHold(a.buttons);
+      c.activities[a.name] = { shown: a.shown, screens: a.screens, summary: a.summary, buttons: a.buttons };
+    });
     location.href = 'pebblejs://close#' + encodeURIComponent(JSON.stringify(c));
   };
   render();

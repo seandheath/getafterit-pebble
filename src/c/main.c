@@ -353,9 +353,9 @@ static Settings s_settings = {
 // Rows are Back, Up, Select, Down; columns press, hold, double press.
 static const uint8_t DEFAULT_BUTTONS[3][BUTTON_SLOTS] = {
   [KIND_GPS] = {
-    ACT_RECENTRE, ACT_LAP, ACT_TOUCH_LOCK, ACT_PREV_SCREEN, ACT_ZOOM_IN, ACT_NONE,  // map
-    ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_ZOOM_OUT, ACT_NONE,
-    ACT_NONE, ACT_LAP, ACT_NONE, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
+    ACT_RECENTRE, ACT_NONE, ACT_LAP, ACT_PREV_SCREEN, ACT_ZOOM_IN, ACT_NONE,  // map
+    ACT_BOOKMARK, ACT_PAUSE, ACT_TOUCH_LOCK, ACT_NEXT_SCREEN, ACT_ZOOM_OUT, ACT_NONE,
+    ACT_NONE, ACT_NONE, ACT_LAP, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
     ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_NONE, ACT_NONE,
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_STOP, ACT_NONE,  // paused
     ACT_FLIP, ACT_NONE, ACT_NONE, ACT_RESUME, ACT_NONE, ACT_NONE,
@@ -363,15 +363,15 @@ static const uint8_t DEFAULT_BUTTONS[3][BUTTON_SLOTS] = {
   [KIND_WORKOUT] = {
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE,  // map, which a workout hasn't
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE,
-    ACT_NONE, ACT_LAP, ACT_NONE, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
+    ACT_NONE, ACT_NONE, ACT_LAP, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
     ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_NONE, ACT_NONE,
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_STOP, ACT_NONE,  // paused
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_RESUME, ACT_NONE, ACT_NONE,
   },
   // No laps on the slopes.
   [KIND_SKI] = {
-    ACT_RECENTRE, ACT_NONE, ACT_TOUCH_LOCK, ACT_PREV_SCREEN, ACT_ZOOM_IN, ACT_NONE,  // map
-    ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_ZOOM_OUT, ACT_NONE,
+    ACT_RECENTRE, ACT_NONE, ACT_NONE, ACT_PREV_SCREEN, ACT_ZOOM_IN, ACT_NONE,  // map
+    ACT_BOOKMARK, ACT_PAUSE, ACT_TOUCH_LOCK, ACT_NEXT_SCREEN, ACT_ZOOM_OUT, ACT_NONE,
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_PREV_SCREEN, ACT_NONE, ACT_NONE,  // stats
     ACT_BOOKMARK, ACT_PAUSE, ACT_NONE, ACT_NEXT_SCREEN, ACT_NONE, ACT_NONE,
     ACT_NONE, ACT_NONE, ACT_NONE, ACT_NONE, ACT_STOP, ACT_NONE,  // paused
@@ -627,7 +627,7 @@ static struct {
   int32_t scroll_x;  // how far the view is dragged from the runner; 0,0 follows them
   int32_t scroll_y;
   bool dragging;
-  bool touch_locked;  // from launch, so a brushing hand can't scroll the map; double Back toggles it
+  bool touch_locked;  // from launch, so a brushing hand can't scroll the map; double Select toggles it
   GPoint drag;       // current finger movement, applied to the shown image
   GPoint shift;      // drags the phone hasn't redrawn yet; cleared when a new image lands
   bool summary;      // run stopped, showing its stats until Back quits
@@ -1929,8 +1929,8 @@ static uint64_t now_ms(void) {
 
 // Fills beside the held button; full means the hold has done its thing.
 static void draw_hold_ring(GContext *ctx, GRect bounds) {
-  int x = s_hold_button == BUTTON_ID_BACK ? 18 : bounds.size.w - 18;
-  int y = s_hold_button == BUTTON_ID_UP || s_hold_button == BUTTON_ID_BACK ? bounds.size.h / 4
+  int x = bounds.size.w - 18;
+  int y = s_hold_button == BUTTON_ID_UP ? bounds.size.h / 4
         : s_hold_button == BUTTON_ID_DOWN ? bounds.size.h * 3 / 4
         : bounds.size.h / 2;
   GPoint c = GPoint(x, y);
@@ -2810,6 +2810,9 @@ static bool buttons_ok(const uint8_t *b, size_t len) {
   for (int i = 0; i < BUTTON_SLOTS; i++) {
     if (b[i] >= ACT_COUNT) return false;
   }
+  for (int place = 0; place < PLACES; place++) {
+    if (b[(place * NUM_BUTTONS + BUTTON_ID_BACK) * GESTURES + GESTURE_HOLD] != ACT_NONE) return false;
+  }
   bool map = false;
   bool stats = false;
   for (int i = 0; i < s_screen_count; i++) {
@@ -2984,26 +2987,42 @@ static void double_handler(ClickRecognizerRef recognizer, void *context) {
 
 // What holding [button] does now: a Stop takes the Hold to stop time, the rest HOLD_MS.
 static Action hold_action(ButtonId button) {
-  if (s.confirm_stop || s.picking || s.summary) return ACT_NONE;
+  if (button == BUTTON_ID_BACK || s.confirm_stop || s.picking || s.summary) return ACT_NONE;
   if (!s.started && button == BUTTON_ID_SELECT) return ACT_START;
   Action a = action_of(button, GESTURE_HOLD);
   if (!s.started && (a == ACT_LAP || a == ACT_PAUSE || a == ACT_BOOKMARK || a == ACT_STOP)) return ACT_NONE;
   return a;
 }
 
-static void hold_tick(void *context) {
-  bool done = now_ms() - s_hold_start_ms >= s_hold_ms;
-  s_hold_timer = done ? NULL : app_timer_register(40, hold_tick, NULL);
-  if (done) {
-    ButtonId button = s_hold_button;
-    s_hold_button = NUM_BUTTONS;
-    s_hold_fired = button;
-    run_action(hold_action(button), true, button);
+static void fire_hold(ButtonId button) {
+  if (s_hold_button != button) return;
+  s_hold_button = NUM_BUTTONS;
+  if (s_hold_timer) {
+    app_timer_cancel(s_hold_timer);
+    s_hold_timer = NULL;
   }
+  // Needed only when a short stop_hold_ms finishes before PebbleOS's long_click suppresses press_handler.
+  if (s_hold_ms < HOLD_MS) s_hold_fired = button;
+  run_action(hold_action(button), true, button);
   layer_mark_dirty(s_layer);
 }
 
-// Raw press and release time the holds, running alongside the click handlers, and drive the ring.
+static void long_handler(ClickRecognizerRef recognizer, void *context) {
+  ButtonId button = click_recognizer_get_button_id(recognizer);
+  if (s_hold_button == button && s_hold_ms == HOLD_MS) fire_hold(button);
+}
+
+static void hold_tick(void *context) {
+  s_hold_timer = NULL;
+  if (s_hold_ms != HOLD_MS && now_ms() - s_hold_start_ms >= s_hold_ms) {
+    fire_hold(s_hold_button);
+    return;
+  }
+  s_hold_timer = app_timer_register(40, hold_tick, NULL);
+  layer_mark_dirty(s_layer);
+}
+
+// Raw press and release drive the hold ring and custom-duration Stop holds; long_click suppresses single clicks.
 static void hold_down(ClickRecognizerRef recognizer, void *context) {
   ButtonId button = click_recognizer_get_button_id(recognizer);
   s_hold_fired = NUM_BUTTONS;
@@ -3016,6 +3035,7 @@ static void hold_down(ClickRecognizerRef recognizer, void *context) {
 }
 
 static void hold_up(ClickRecognizerRef recognizer, void *context) {
+  if (click_recognizer_get_button_id(recognizer) != s_hold_button) return;
   s_hold_button = NUM_BUTTONS;
   if (s_hold_timer) {
     app_timer_cancel(s_hold_timer);
@@ -3026,12 +3046,22 @@ static void hold_up(ClickRecognizerRef recognizer, void *context) {
 
 // Double presses are only listened for on buttons the layout gives one, since listening holds back single presses.
 static void click_config(void *context) {
+  s_hold_fired = NUM_BUTTONS;
   const uint8_t *b = buttons();
   for (int button = 0; button < NUM_BUTTONS; button++) {
     window_single_click_subscribe(button, press_handler);
-    window_raw_click_subscribe(button, hold_down, hold_up, NULL);
+    if (button != BUTTON_ID_BACK) {
+      bool has_hold = button == BUTTON_ID_SELECT;
+      for (int place = 0; !has_hold && place < PLACES; place++) {
+        if (b[(place * NUM_BUTTONS + button) * GESTURES + GESTURE_HOLD] != ACT_NONE) has_hold = true;
+      }
+      if (has_hold) {
+        window_long_click_subscribe(button, HOLD_MS, long_handler, NULL);
+        window_raw_click_subscribe(button, hold_down, hold_up, NULL);
+      }
+    }
     for (int place = 0; place < PLACES; place++) {
-      if (b[(place * NUM_BUTTONS + button) * GESTURES + GESTURE_DOUBLE]) {
+      if (b[(place * NUM_BUTTONS + button) * GESTURES + GESTURE_DOUBLE] != ACT_NONE) {
         window_multi_click_subscribe(button, 2, 2, s_settings.double_ms, true, double_handler);
         break;
       }

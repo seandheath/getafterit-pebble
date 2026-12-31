@@ -13,9 +13,9 @@ var SKI = 2;
 // Each kind's buttons, as DEFAULT_BUTTONS in src/c/main.c: for the map screen, stats screen and paused, rows Back,
 // Up, Select, Down of press, hold and double press, each an action as numbered in page.js's ACTION_NAMES.
 var DEFAULT_BUTTONS = [
-  [10, 2, 12, 7, 8, 0, 1, 3, 0, 6, 9, 0, 0, 2, 0, 7, 0, 0, 1, 3, 0, 6, 0, 0, 0, 0, 0, 0, 5, 0, 11, 0, 0, 4, 0, 0],
-  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 7, 0, 0, 1, 3, 0, 6, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 4, 0, 0],
-  [10, 0, 12, 7, 8, 0, 1, 3, 0, 6, 9, 0, 0, 0, 0, 7, 0, 0, 1, 3, 0, 6, 0, 0, 0, 0, 0, 0, 5, 0, 11, 0, 0, 4, 0, 0]
+  [10, 0, 2, 7, 8, 0, 1, 3, 12, 6, 9, 0, 0, 0, 2, 7, 0, 0, 1, 3, 0, 6, 0, 0, 0, 0, 0, 0, 5, 0, 11, 0, 0, 4, 0, 0],
+  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 7, 0, 0, 1, 3, 0, 6, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 4, 0, 0],
+  [10, 0, 0, 7, 8, 0, 1, 3, 12, 6, 9, 0, 0, 0, 0, 7, 0, 0, 1, 3, 0, 6, 0, 0, 0, 0, 0, 0, 5, 0, 11, 0, 0, 4, 0, 0]
 ];
 // Each screen a type (0 stats, 1 map, 2 heart rate), six stats as numbered in page.js's STAT_NAMES, then when it
 // shows (0 always, 1 only with a route, 2 only without), as Screen in src/c/main.c. A route opens on its map.

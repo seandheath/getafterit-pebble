@@ -1,5 +1,11 @@
 # Changelog
 
+## release-0.4.13 (2026-12-31)
+
+- Fix holding Select (and Up/Down on the map) firing the single-press action on button down before the hold triggers
+- Mark long-press Back as reserved ("Back", non-selectable) in watch settings since PebbleOS reserves it to exit the app, and reject Back-hold bindings on the watch
+- Move default Lap to double-press Back and map touch lock/unlock to double-press Select
+
 ## release-0.4.12 (2026-12-28)
 
 - Keep a stopped workout summary and its heart rate totals intact when reconnecting while the phone is still recording
